@@ -233,6 +233,17 @@ function isAdmin() {
   return state.profile && state.profile.role === 'admin';
 }
 
+function isProtectedAdminProfile(p) {
+  if (!p || p.role !== 'admin') return false;
+  // حماية حساب الأدمن الأساسي من التعديل أو الإيقاف عبر الواجهة
+  const pPhone = normalizePhone(p.phone);
+  const myPhone = normalizePhone(state.profile?.phone);
+  if (state.user && p.id === state.user.id) return true;
+  if (pPhone && pPhone === '201000000000') return true;
+  if (myPhone && pPhone && pPhone === myPhone) return true;
+  return false;
+}
+
 // ================= نظام VIP والأسعار والساعات المجانية =================
 function getCustomerKeysForIdentifier({ phone = '', customerId = '', name = '' }) {
   const keys = [];
@@ -1247,11 +1258,12 @@ async function saveSettings(e) {
 
 async function adminCreateMember(e) {
   e.preventDefault();
-  if (!isAdmin()) return alert('هذه الصلاحية متاحة للأدمن فقط.');
+  if (!isStaff()) return alert('هذه الصلاحية متاحة للإدارة فقط.');
   const fullName = String(state.newMemberName || '').trim();
   const cleanPhone = normalizePhone(state.newMemberPhone);
   const password = String(state.newMemberPassword || '').trim();
-  const role = ['customer', 'manager', 'admin'].includes(state.newMemberRole) ? state.newMemberRole : 'customer';
+  const requestedRole = ['customer', 'manager', 'admin'].includes(state.newMemberRole) ? state.newMemberRole : 'customer';
+  const role = (!isAdmin() && requestedRole === 'admin') ? 'manager' : requestedRole;
   const active = Boolean(state.newMemberActive);
 
   if (!fullName) return alert('يرجى إدخال اسم العضو');
@@ -1300,6 +1312,11 @@ async function adminCreateMember(e) {
 }
 
 async function updateUserRole(userId, newRole) {
+  const target = state.allProfiles.find(x => String(x.id) === String(userId));
+  if (isProtectedAdminProfile(target) || (!isAdmin() && (target?.role === 'admin' || newRole === 'admin'))) {
+    alert('غير مسموح بتعديل أو ترقية حسابات الأدمن من هذا الحساب.');
+    return render();
+  }
   const { error } = await sb.from('profiles').update({ role: newRole }).eq('id', userId);
   if (error) return alert(error.message);
   await refreshDayData();
@@ -1307,6 +1324,11 @@ async function updateUserRole(userId, newRole) {
 }
 
 async function toggleUserActive(userId, currentActive) {
+  const target = state.allProfiles.find(x => String(x.id) === String(userId));
+  if (isProtectedAdminProfile(target) || (!isAdmin() && target?.role === 'admin')) {
+    alert('غير مسموح بإيقاف أو تفعيل حساب الأدمن من هذا الحساب.');
+    return render();
+  }
   const { error } = await sb.from('profiles').update({ active: !currentActive }).eq('id', userId);
   if (error) return alert(error.message);
   await refreshDayData();
@@ -1314,6 +1336,9 @@ async function toggleUserActive(userId, currentActive) {
 }
 
 async function adminEditUserName(profile) {
+  if (!isAdmin() && profile?.role === 'admin') {
+    return alert('غير مسموح بتعديل بيانات حساب الأدمن.');
+  }
   const nextName = prompt('أدخل الاسم الجديد للمستخدم:', profile.full_name || '');
   if (nextName === null || !nextName.trim()) return;
   const { error } = await sb.from('profiles').update({ full_name: nextName.trim() }).eq('id', profile.id);
@@ -1324,6 +1349,9 @@ async function adminEditUserName(profile) {
 }
 
 async function adminResetUserPassword(profile) {
+  if (!isAdmin() && profile?.role === 'admin') {
+    return alert('غير مسموح بتغيير كلمة سر حساب الأدمن.');
+  }
   const newPass = prompt(`أدخل كلمة السر الجديدة للحساب (${profile.full_name}):`, '');
   if (newPass === null) return;
   if (newPass.trim().length < 6) return alert('كلمة السر يجب ألا تقل عن 6 أحرف');
@@ -1614,14 +1642,18 @@ function renderAuth() {
         <div class="text-[11px] text-slate-300 leading-relaxed">
           جرّب نظام الحجز الفوري، تقسيم المواعيد، تحصيل العربون، إدارة الجداول، وإضافة أو إلغاء الخصومات والساعات المهداة.
         </div>
-        <div class="grid grid-cols-2 gap-2 pt-1 text-[11px] font-extrabold">
+        <div class="grid grid-cols-3 gap-1.5 pt-1 text-[10.5px] font-extrabold">
           <button type="button" onclick="state.authMode='customer_login'; render(); setTimeout(()=>{ const p=document.querySelector('input[name=phone]'); const pw=document.querySelector('input[name=password]'); if(p)p.value='01000000001'; if(pw)pw.value='123456'; }, 20)"
-            class="py-2 px-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 text-center">
-            👤 تعبئة حساب عميل
+            class="py-2 px-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 text-center">
+            👤 عميل
+          </button>
+          <button type="button" onclick="state.authMode='staff_login'; render(); setTimeout(()=>{ const l=document.querySelector('input[name=login_id]'); const pw=document.querySelector('input[name=password]'); if(l)l.value='manager@padel.local'; if(pw)pw.value='123456'; }, 20)"
+            class="py-2 px-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 border border-amber-400/40 text-center">
+            📋 مشرف
           </button>
           <button type="button" onclick="state.authMode='staff_login'; render(); setTimeout(()=>{ const l=document.querySelector('input[name=login_id]'); const pw=document.querySelector('input[name=password]'); if(l)l.value='admin@padel.local'; if(pw)pw.value='123456'; }, 20)"
-            class="py-2 px-2.5 rounded-xl bg-lime-400/20 hover:bg-lime-400/30 text-lime-200 border border-lime-400/40 text-center">
-            🛡️ تعبئة حساب إدارة
+            class="py-2 px-2 rounded-xl bg-lime-400/20 hover:bg-lime-400/30 text-lime-200 border border-lime-400/40 text-center">
+            🛡️ أدمن
           </button>
         </div>
       </div>
@@ -2022,7 +2054,7 @@ function renderStaffBookingModal() {
 }
 
 function renderAdminUsers() {
-  if (!isAdmin()) return `<div class="p-6 text-center text-slate-500">متاح للأدمن فقط.</div>`;
+  if (!isStaff()) return `<div class="p-6 text-center text-slate-500">متاح للإدارة فقط.</div>`;
   return `
     <div class="p-4 space-y-3">
       <div class="flex justify-between items-center gap-2">
@@ -2046,7 +2078,7 @@ function renderAdminUsers() {
             <select onchange="state.newMemberRole=this.value" class="p-2.5 rounded-xl border bg-white font-bold">
               <option value="customer" ${state.newMemberRole==='customer'?'selected':''}>عميل</option>
               <option value="manager" ${state.newMemberRole==='manager'?'selected':''}>مشرف</option>
-              <option value="admin" ${state.newMemberRole==='admin'?'selected':''}>أدمن</option>
+              ${isAdmin() ? `<option value="admin" ${state.newMemberRole==='admin'?'selected':''}>أدمن</option>` : ''}
             </select>
             <select onchange="state.newMemberActive=(this.value==='true')" class="p-2.5 rounded-xl border bg-white font-bold">
               <option value="true" ${state.newMemberActive?'selected':''}>نشط</option>
@@ -2059,27 +2091,33 @@ function renderAdminUsers() {
 
       ${state.allProfiles.map(p => {
         const safeProf = encodeURIComponent(JSON.stringify({ id: p.id, full_name: p.full_name, phone: p.phone, role: p.role, active: p.active }));
+        const isTargetAdmin = p.role === 'admin';
+        const lockedAdmin = isProtectedAdminProfile(p) || (!isAdmin() && isTargetAdmin);
+        const canEditName = isAdmin() ? true : !isTargetAdmin;
         return `
-          <div class="p-3 rounded-2xl border border-slate-200 bg-white space-y-2 text-xs">
-            <div class="flex justify-between items-center">
+          <div class="p-3 rounded-2xl border ${lockedAdmin ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200 bg-white'} space-y-2 text-xs">
+            <div class="flex justify-between items-center gap-2">
               <div>
-                <div class="font-bold text-sm text-slate-900">${p.full_name}</div>
+                <div class="font-bold text-sm text-slate-900 flex items-center gap-1.5">
+                  <span>${p.full_name}</span>
+                  ${lockedAdmin ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 font-black">🔒 محمي</span>' : ''}
+                </div>
                 <div class="text-slate-500">${p.phone || 'إدارة'}</div>
               </div>
               <div class="flex items-center gap-1.5">
-                <select onchange="updateUserRole('${p.id}', this.value)" class="p-1.5 border rounded-lg font-bold bg-slate-50">
+                <select ${lockedAdmin ? 'disabled' : ''} onchange="updateUserRole('${p.id}', this.value)" class="p-1.5 border rounded-lg font-bold ${lockedAdmin ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-slate-50'}">
                   <option value="customer" ${p.role==='customer'?'selected':''}>عميل</option>
                   <option value="manager" ${p.role==='manager'?'selected':''}>مشرف</option>
-                  <option value="admin" ${p.role==='admin'?'selected':''}>أدمن</option>
+                  ${(isAdmin() || p.role==='admin') ? `<option value="admin" ${p.role==='admin'?'selected':''}>أدمن</option>` : ''}
                 </select>
-                <button onclick="toggleUserActive('${p.id}', ${p.active})" class="px-2 py-1.5 rounded-lg font-bold ${p.active?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700'}">
+                <button ${lockedAdmin ? 'disabled' : ''} onclick="toggleUserActive('${p.id}', ${p.active})" class="px-2 py-1.5 rounded-lg font-bold ${lockedAdmin ? 'bg-slate-200 text-slate-500 cursor-not-allowed' : (p.active?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700')}">
                   ${p.active ? 'نشط' : 'موقوف'}
                 </button>
               </div>
             </div>
             <div class="flex gap-2 pt-2 border-t border-slate-100 font-bold">
-              <button onclick='adminEditUserName(JSON.parse(decodeURIComponent("${safeProf}")))' class="flex-1 py-1.5 rounded-lg bg-slate-100 text-slate-800">✏️ الاسم</button>
-              <button onclick='adminResetUserPassword(JSON.parse(decodeURIComponent("${safeProf}")))' class="flex-1 py-1.5 rounded-lg bg-amber-100 text-amber-900">🔑 الباسورد</button>
+              <button ${canEditName ? '' : 'disabled'} onclick='adminEditUserName(JSON.parse(decodeURIComponent("${safeProf}")))' class="flex-1 py-1.5 rounded-lg ${canEditName ? 'bg-slate-100 text-slate-800' : 'bg-slate-100 text-slate-400 cursor-not-allowed'}">✏️ الاسم</button>
+              <button ${lockedAdmin ? 'disabled' : ''} onclick='adminResetUserPassword(JSON.parse(decodeURIComponent("${safeProf}")))' class="flex-1 py-1.5 rounded-lg ${lockedAdmin ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-amber-100 text-amber-900'}">🔑 الباسورد</button>
             </div>
           </div>
         `;
@@ -2089,7 +2127,7 @@ function renderAdminUsers() {
 }
 
 function renderAdminSettings() {
-  if (!isAdmin()) return `<div class="p-6 text-center text-slate-500">متاح للأدمن فقط.</div>`;
+  if (!isStaff()) return `<div class="p-6 text-center text-slate-500">متاح للإدارة فقط.</div>`;
   const s = state.settings;
   return `
     <form onsubmit="saveSettings(event)" class="p-4 space-y-3 text-xs">
@@ -2361,10 +2399,8 @@ function render() {
       ` : `
         <button onclick="state.activeTab='admin_sched';refreshDayData().then(render)" class="flex-1 py-1.5 ${state.activeTab==='admin_sched'?'text-sky-600':'text-slate-400'}">📅 الجدول</button>
         <button onclick="state.activeTab='admin_reports';render()" class="flex-1 py-1.5 ${state.activeTab==='admin_reports'?'text-sky-600':'text-slate-400'}">📊 التقارير</button>
-        ${isAdmin() ? `
-          <button onclick="state.activeTab='admin_users';refreshDayData().then(render)" class="flex-1 py-1.5 ${state.activeTab==='admin_users'?'text-sky-600':'text-slate-400'}">👥 الأعضاء</button>
-          <button onclick="state.activeTab='admin_settings';render()" class="flex-1 py-1.5 ${state.activeTab==='admin_settings'?'text-sky-600':'text-slate-400'}">⚙️ الإعدادات</button>
-        ` : ''}
+        <button onclick="state.activeTab='admin_users';refreshDayData().then(render)" class="flex-1 py-1.5 ${state.activeTab==='admin_users'?'text-sky-600':'text-slate-400'}">👥 الأعضاء</button>
+        <button onclick="state.activeTab='admin_settings';render()" class="flex-1 py-1.5 ${state.activeTab==='admin_settings'?'text-sky-600':'text-slate-400'}">⚙️ الإعدادات</button>
       `}
     </div>
   `;
