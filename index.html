@@ -35,6 +35,27 @@
 </div>
 
 <script>
+window.addEventListener('error', function(ev) {
+  const root = document.getElementById('app');
+  if (root && root.innerHTML.includes('جاري تجهيز ملاعب البادل')) {
+    root.innerHTML = `<div class="p-6 text-xs text-rose-800 bg-rose-50 m-4 rounded-2xl border border-rose-200 space-y-2">
+      <div class="font-extrabold text-sm">حدث خطأ أثناء تشغيل الصفحة:</div>
+      <div class="font-mono break-all">${ev.message || 'Unknown error'}</div>
+      <button onclick="location.reload()" class="px-3 py-1.5 rounded-xl bg-rose-700 text-white font-bold">إعادة تحميل</button>
+    </div>`;
+  }
+});
+window.addEventListener('unhandledrejection', function(ev) {
+  const root = document.getElementById('app');
+  if (root && root.innerHTML.includes('جاري تجهيز ملاعب البادل')) {
+    root.innerHTML = `<div class="p-6 text-xs text-rose-800 bg-rose-50 m-4 rounded-2xl border border-rose-200 space-y-2">
+      <div class="font-extrabold text-sm">تعذر الاتصال أو إكمال التهيئة:</div>
+      <div class="font-mono break-all">${ev.reason?.message || String(ev.reason || 'Network error')}</div>
+      <button onclick="location.reload()" class="px-3 py-1.5 rounded-xl bg-rose-700 text-white font-bold">إعادة تحميل</button>
+    </div>`;
+  }
+});
+
 // ================= إعدادات الاتصال بـ SUPABASE (يتم استبدالها ببيانات مشروع العميل الجديد) =================
 const SUPABASE_URL = "https://jrmkguqtpphfaelytiym.supabase.co";
 const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpybWtndXF0cHBoZmFlbHl0aXltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzODc0NTcsImV4cCI6MjExMTk2MzQ1N30.CljLX22Rai05CszoNuSLtNPefc0mNDL5oQ0NVsmbV_E";
@@ -503,22 +524,26 @@ function sendAdminWhatsAppNotification(payload) {
 
 // ================= تحميل البيانات من SUPABASE =================
 async function initApp() {
-  loadLocalData();
-  const today = getLocalTodayStr();
-  state.lastKnownToday = today;
-  state.selectedDate = today;
-
-  setInterval(() => {
-    if (syncTodayDateIfRolledOver() && state.user) refreshDayData().then(() => render());
-  }, 30000);
-
-  if (SUPABASE_URL.includes("YOUR_NEW_SUPABASE")) {
-    render();
-    return;
-  }
-
   try {
-    const { data: { session } } = await sb.auth.getSession();
+    loadLocalData();
+    const today = getLocalTodayStr();
+    state.lastKnownToday = today;
+    state.selectedDate = today;
+
+    setInterval(() => {
+      if (syncTodayDateIfRolledOver() && state.user) refreshDayData().then(() => render());
+    }, 30000);
+
+    if (SUPABASE_URL.includes("YOUR_NEW_SUPABASE")) {
+      render();
+      return;
+    }
+
+    const sessionResult = await Promise.race([
+      sb.auth.getSession(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة الاتصال بقاعدة البيانات')), 8000))
+    ]);
+    const session = sessionResult?.data?.session;
     if (session?.user) {
       state.user = session.user;
       await loadProfileAndData();
