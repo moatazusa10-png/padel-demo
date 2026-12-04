@@ -687,9 +687,10 @@ async function confirmBooking() {
   const usedGiftCount = freeSet.size;
   const { total, paidNow, remaining } = calcCustomerPayAmounts();
   const perk = getCurrentCustomerPerk();
-  const hasDisc = Number(perk.discount_percent || 0) > 0;
+  const hasDisc = Number(perk.discount_percent || 0) > 0 && isDiscountApplicableNowForCustomer(perk);
+  const orderTag = ` [ORD:${Date.now().toString(36)}]`;
   const payLabel = total === 0 ? 'ساعة هدية مجانية 🎁' : (state.payType === 'full' ? 'مدفوع بالكامل 💯' : 'عربون فقط ✅');
-  const payInfoStr = `${payLabel} | ${state.payMethod} (مرجع: ${ref})${usedGiftCount > 0 ? ` | هدية ${usedGiftCount} ساعة` : ''}${hasDisc ? ` | خصم مميز ${perk.discount_percent}%` : ''}`;
+  const payInfoStr = `${payLabel} | ${state.payMethod} (مرجع: ${ref})${usedGiftCount > 0 ? ` | هدية ${usedGiftCount} ساعة` : ''}${hasDisc ? ` | خصم ${perk.discount_scope === 'next' ? 'بطاقة قادم' : 'فوري'} ${perk.discount_percent}%` : ''}${orderTag}`;
 
   let remainingPaidToDistribute = paidNow;
   const rows = sorted.map((h, idx) => {
@@ -714,7 +715,7 @@ async function confirmBooking() {
       paid: hPaid,
       source: 'app',
       status: 'confirmed',
-      payment_info: isFreeHour ? `ساعة هدية مجانية 🎁 | ${state.payMethod} (مرجع: ${ref})` : payInfoStr
+      payment_info: isFreeHour ? `ساعة هدية مجانية 🎁 | ${state.payMethod} (مرجع: ${ref})${orderTag}` : payInfoStr
     };
   });
 
@@ -726,7 +727,7 @@ async function confirmBooking() {
     return;
   }
 
-  if (usedGiftCount > 0) consumeGiftHoursAfterBooking(usedGiftCount);
+  if (usedGiftCount > 0 || hasDisc) consumePerksAfterBooking(usedGiftCount, hasDisc);
   const rangesStr = fmtRanges(sorted);
   notifyCustomerOnce(
     { phone: state.profile.phone, customerId: state.user.id, name: state.profile.full_name },
@@ -744,7 +745,7 @@ async function confirmBooking() {
   state.selectedHours = [];
   await refreshDayData();
   state.activeTab = 'my';
-  showInAppBanner('تم تأكيد الحجز وإرسال الإشعار ✅', `تم تسجيل الحجز في ${activeCourt.name} (${rangesStr}).`, 'success');
+  showInAppBanner('تم تأكيد الحجز وإرسال الإشعار ✅', `تم تسجيل الحجز في ${activeCourt.name} (${rangesStr}) بإجمالي ${total} ج.`, 'success');
 
   sendAdminWhatsAppNotification({
     titleText: 'إشعار حجز جديد للأدمن / المدير',
@@ -757,25 +758,32 @@ async function confirmBooking() {
   });
 }
 
-async function cancelMyBooking(id) {
+async function cancelMyBooking(idOrIds) {
   if (!confirm('هل تريد إلغاء هذا الحجز؟')) return;
-  const target = state.myBookings.find(b => String(b.id) === String(id));
-  const targetId = target ? target.id : id;
+  const idsList = Array.isArray(idOrIds) ? idOrIds : String(idOrIds).split(',').filter(Boolean);
+  const firstId = idsList[0];
+  const target = state.myBookings.find(b => idsList.map(String).includes(String(b.id))) || state.myBookings.find(b => String(b.id) === String(firstId));
   const courtName = getCourtNameById(target?.court_id || 1);
 
   let cancelledInDb = false;
   try {
-    const { data: updatedRows, error } = await sb.from('bookings').update({ status: 'cancelled' }).eq('id', targetId).select();
+    const { data: updatedRows, error } = await sb.from('bookings').update({ status: 'cancelled' }).in('id', idsList).select();
     if (!error && Array.isArray(updatedRows) && updatedRows.length > 0) cancelledInDb = true;
     else {
-      const { data: rpcRes, error: rpcErr } = await sb.rpc('cancel_customer_booking', { p_booking_id: targetId });
-      if (!rpcErr && rpcRes !== false) cancelledInDb = true;
+      for (const oneId of idsList) {
+        const { data: rpcRes, error: rpcErr } = await sb.rpc('cancel_customer_booking', { p_booking_id: oneId });
+        if (!rpcErr && rpcRes !== false) cancelledInDb = true;
+      }
     }
   } catch (_) {}
 
   const dateStr = target?.booking_date || state.selectedDate;
-  const hourStr = target ? `${fmtHour(target.start_hour)} – ${fmtHour(target.start_hour + 1)}` : '';
-  if (target) target.status = 'cancelled';
+  const matchedHours = state.myBookings.filter(b => idsList.map(String).includes(String(b.id))).map(b => Number(b.start_hour));
+  const hourStr = matchedHours.length ? fmtRanges(matchedHours) : (target ? `${fmtHour(target.start_hour)} – ${fmtHour(target.start_hour + 1)}` : '');
+
+  for (const b of state.myBookings) {
+    if (idsList.map(String).includes(String(b.id))) b.status = 'cancelled';
+  }
 
   if (cancelledInDb) {
     notifyCustomerOnce({ phone: state.profile.phone, customerId: state.user.id, name: state.profile.full_name }, 'إلغاء حجز ❌', `تم إلغاء حجزك في (${courtName}) يوم ${dateStr} (${hourStr}).`, 'cancel');
@@ -908,18 +916,27 @@ async function submitStaffManualOrRegisteredBooking(e) {
   });
 }
 
-async function staffCollectRemaining(booking) {
-  if (!confirm(`تأكيد تحصيل المتبقي (${booking.price - booking.paid} ج) من ${booking.customer_name}؟`)) return;
-  const { error } = await sb.from('bookings').update({ paid: booking.price, payment_info: booking.payment_info + ' + تم تحصيل المتبقي ✅' }).eq('id', booking.id);
-  if (error) return alert(error.message);
+async function staffCollectRemaining(groupOrBooking) {
+  const ids = Array.isArray(groupOrBooking?.ids) ? groupOrBooking.ids : [groupOrBooking.id];
+  const items = Array.isArray(groupOrBooking?.items) ? groupOrBooking.items : [groupOrBooking];
+  const totalPrice = items.reduce((s, x) => s + Number(x.price || 0), 0);
+  const totalPaid = items.reduce((s, x) => s + Number(x.paid || 0), 0);
+  const rem = Math.max(0, totalPrice - totalPaid);
+  if (!confirm(`تأكيد تحصيل المتبقي (${rem} ج) من ${groupOrBooking.customer_name}؟`)) return;
+  for (const item of items) {
+    const cleanInfo = String(item.payment_info || '').replace(/\s*\[ORD:[^\]]+\]/g, '');
+    const { error } = await sb.from('bookings').update({ paid: item.price, payment_info: cleanInfo + ' + تم تحصيل المتبقي ✅' }).eq('id', item.id);
+    if (error) return alert(error.message);
+  }
   await refreshDayData();
   render();
 }
 
-async function staffCancelBooking(id) {
+async function staffCancelBooking(idOrIds) {
   if (!confirm('إلغاء هذا الحجز وإتاحة الساعة؟')) return;
-  const target = state.allBookings.find(b => b.id === id);
-  const { error } = await sb.from('bookings').update({ status: 'cancelled' }).eq('id', id);
+  const idsList = Array.isArray(idOrIds) ? idOrIds : String(idOrIds).split(',').filter(Boolean);
+  const target = state.allBookings.find(b => idsList.map(String).includes(String(b.id)));
+  const { error } = await sb.from('bookings').update({ status: 'cancelled' }).in('id', idsList);
   if (error) return alert(error.message);
   await refreshDayData();
   showInAppBanner('تم إلغاء الحجز ❌', `تم إلغاء حجز ${target?.customer_name || 'العميل'} وإتاحة الساعة.`, 'cancel');
@@ -1126,23 +1143,66 @@ function selectCustomerForVip(key) {
   render();
 }
 
+function selectCustomerForVip(key) {
+  state.vipTargetKey = key;
+  const perk = getCustomerPerk(key);
+  state.vipDiscountPercent = Number(perk.discount_percent || 0);
+  state.vipDiscountScope = perk.discount_scope === 'next' ? 'next' : 'current';
+  state.vipGiftHours = 0;
+  render();
+}
+
 async function applyVipPerks(customerObj) {
   if (!customerObj || !customerObj.key) return alert('اختر عميلاً أولاً');
   const disc = Math.min(90, Math.max(0, Number(state.vipDiscountPercent || 0)));
-  const scope = state.vipDiscountScope === 'current' ? 'current' : 'next';
+  const scope = state.vipDiscountScope === 'next' ? 'next' : 'current';
   const gift = Math.min(100, Math.max(0, Number(state.vipGiftHours || 0)));
   const current = getCustomerPerk(customerObj.key);
+  const nextCards = scope === 'next' && disc > 0 ? Math.max(1, Number(current.voucher_cards || 0) + 1) : 0;
+
   const updated = {
     discount_percent: disc,
     discount_scope: scope,
+    voucher_cards: nextCards,
     gift_hours: Number(current.gift_hours || 0) + gift,
     customer_name: customerObj.name,
     phone: customerObj.phone
   };
   state.vipPerks[customerObj.key] = updated;
   saveLocalPerks();
+
+  // إذا اختار الأدمن خصماً فورياً على الحجز الحالي وتم تطبيقه على حجوزات العميل اليوم وما بعدها
+  let adjustedCount = 0;
+  if (scope === 'current' && disc > 0) {
+    const todayStr = getLocalTodayStr();
+    const targetBookings = state.allBookings.filter(b => {
+      if (b.status !== 'confirmed' || String(b.booking_date || '') < todayStr) return false;
+      const bPhone = normalizePhone(b.customer_phone);
+      const cPhone = normalizePhone(customerObj.phone);
+      const matchPhone = cPhone && bPhone && cPhone === bPhone;
+      const matchUid = customerObj.customer_id && b.customer_id && String(customerObj.customer_id) === String(b.customer_id);
+      const matchName = !cPhone && !customerObj.customer_id && String(b.customer_name || '').trim() === String(customerObj.name || '').trim();
+      return matchPhone || matchUid || matchName;
+    });
+
+    for (const tb of targetBookings) {
+      const origPrice = Number(tb.price || 0);
+      const newPrice = Math.max(0, Math.round(origPrice * (1 - disc / 100)));
+      if (newPrice !== origPrice) {
+        const cleanInfo = String(tb.payment_info || '').replace(/\s*\[ORD:[^\]]+\]/g, '');
+        const ordMatch = String(tb.payment_info || '').match(/\[ORD:([^\]]+)\]/);
+        const ordSuffix = ordMatch ? ` [ORD:${ordMatch[1]}]` : '';
+        const newInfo = `${cleanInfo} | خصم فوري ${disc}%${ordSuffix}`;
+        const { error } = await sb.from('bookings').update({ price: newPrice, payment_info: newInfo }).eq('id', tb.id);
+        if (!error) adjustedCount += 1;
+      }
+    }
+    if (adjustedCount > 0) await refreshDayData();
+  }
+
   state.vipGiftHours = 0;
-  showInAppBanner('تم تحديث امتيازات العميل ⭐', `خصم ${disc}% • ساعات مهداة: ${updated.gift_hours} ساعة للعميل ${customerObj.name}.`, 'vip');
+  const scopeLabel = scope === 'next' ? `بطاقة خصم لحجز قادم (${nextCards} بطاقة)` : `خصم فوري على الحجز الحالي${adjustedCount > 0 ? ` (تم تحديث ${adjustedCount} ساعة)` : ''}`;
+  showInAppBanner('تم تحديث امتيازات العميل ⭐', `${scopeLabel} بنسبة ${disc}% • ساعات مهداة: ${updated.gift_hours} ساعة للعميل ${customerObj.name}.`, 'vip');
 }
 
 // ================= مكون شريط التبديل بين الملعبين =================
@@ -1300,6 +1360,17 @@ function renderCustomerBooking() {
   return `
     ${renderCourtSwitcher()}
     <div class="p-4 space-y-4">
+      ${(function(){
+        const p = getCurrentCustomerPerk();
+        if (!isStaff() && isDiscountApplicableNowForCustomer(p)) {
+          const isCard = p.discount_scope === 'next';
+          return `<div class="p-3 rounded-2xl border ${isCard ? 'bg-lime-50 border-lime-300 text-lime-950' : 'bg-sky-50 border-sky-300 text-sky-950'} text-xs font-extrabold flex justify-between items-center">
+            <span>${isCard ? '🎟️ لديك بطاقة خصم VIP متاحة لحجزك القادم' : '⚡ خصم فوري مفعّل على حجزك الحالي'}</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-[#0b132b] text-lime-400">خصم ${p.discount_percent}%</span>
+          </div>`;
+        }
+        return '';
+      })()}
       <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
         <div>
           <div class="text-[11px] text-slate-400 font-bold">تاريخ الحجز</div>
@@ -1400,35 +1471,40 @@ function renderCustomerBooking() {
 
 function renderMyBookings() {
   const today = getLocalTodayStr();
+  const grouped = groupConsecutiveBookings(state.myBookings);
   return `
     <div class="p-4 space-y-3">
       <h2 class="font-extrabold text-base text-slate-900">حجوزاتي على الملاعب</h2>
-      ${!state.myBookings.length ? `<div class="text-center text-slate-400 py-10 text-sm">لا توجد حجوزات مسجلة حتى الآن</div>` : ''}
-      ${state.myBookings.map(b => {
-        const rem = b.price - b.paid;
-        const cName = getCourtNameById(b.court_id);
+      ${!grouped.length ? `<div class="text-center text-slate-400 py-10 text-sm">لا توجد حجوزات مسجلة حتى الآن</div>` : ''}
+      ${grouped.map(g => {
+        const rem = Math.max(0, Number(g.price || 0) - Number(g.paid || 0));
+        const cName = getCourtNameById(g.court_id);
         const nowHour = new Date().getHours();
-        const isUpcoming = b.booking_date > today || (b.booking_date === today && Number(b.start_hour) > nowHour);
-        const canCancel = b.status === 'confirmed' && isUpcoming;
+        const isUpcoming = g.booking_date > today || (g.booking_date === today && Number(g.start_hour) > nowHour);
+        const canCancel = g.status === 'confirmed' && isUpcoming;
+        const timeRangeLabel = g.hours.length > 1
+          ? fmtRanges(g.hours)
+          : `${fmtHour(g.start_hour)} – ${fmtHour(g.start_hour + 1)}`;
+        const idsParam = g.ids.join(',');
         return `
-          <div class="p-3.5 rounded-2xl border ${b.status==='cancelled' ? 'bg-slate-100 border-slate-200 opacity-60' : 'bg-white border-slate-200 shadow-sm'}">
+          <div class="p-3.5 rounded-2xl border ${g.status==='cancelled' ? 'bg-slate-100 border-slate-200 opacity-60' : 'bg-white border-slate-200 shadow-sm'}">
             <div class="flex justify-between items-center">
               <div>
-                <span class="text-[10px] font-black px-2 py-0.5 rounded-full ${Number(b.court_id)===2 ? 'bg-lime-100 text-lime-900' : 'bg-sky-100 text-sky-900'}">${cName}</span>
-                <div class="font-extrabold text-sm mt-1">${b.booking_date} | ${fmtHour(b.start_hour)}</div>
+                <span class="text-[10px] font-black px-2 py-0.5 rounded-full ${Number(g.court_id)===2 ? 'bg-lime-100 text-lime-900' : 'bg-sky-100 text-sky-900'}">${cName}</span>
+                <div class="font-extrabold text-sm mt-1">${g.booking_date} | ${timeRangeLabel}</div>
               </div>
-              <span class="text-xs px-2.5 py-1 rounded-full font-bold ${b.status==='confirmed' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}">
-                ${b.status === 'confirmed' ? 'مؤكد' : 'ملغي'}
+              <span class="text-xs px-2.5 py-1 rounded-full font-bold ${g.status==='confirmed' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}">
+                ${g.status === 'confirmed' ? 'مؤكد' : 'ملغي'}
               </span>
             </div>
             <div class="text-xs text-slate-600 mt-2 flex justify-between">
-              <span>الإجمالي: <b>${b.price} ج</b> | المدفوع: <b class="text-emerald-700">${b.paid} ج</b></span>
-              <span class="${rem > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}">${rem > 0 ? `متبقي: ${rem} ج` : 'خالص ✅'}</span>
+              <span>الإجمالي: <b>${g.price} ج</b> | المدفوع: <b class="text-emerald-700">${g.paid} ج</b></span>
+              <span class="${rem > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}">${rem > 0 ? `إجمالي المتبقي: ${rem} ج` : 'خالص ✅'}</span>
             </div>
             ${canCancel ? `
-              <button type="button" onclick="cancelMyBooking('${b.id}')"
+              <button type="button" onclick="cancelMyBooking('${idsParam}')"
                 class="mt-2.5 px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-extrabold">
-                ❌ إلغاء الحجز
+                ❌ إلغاء الحجز (${g.hours.length > 1 ? `${g.hours.length} ساعات` : 'ساعة'})
               </button>
             ` : ''}
           </div>
@@ -1741,6 +1817,7 @@ function renderAdminReports() {
   const customers = buildCustomerAnalytics(filtered);
   const topCustomer = customers[0] || null;
   const selectedCustomer = customers.find(c => c.key === state.vipTargetKey) || topCustomer || null;
+  const activePerk = selectedCustomer ? getCustomerPerk(selectedCustomer.key) : null;
 
   return `
     <div class="p-4 space-y-4">
@@ -1780,6 +1857,18 @@ function renderAdminReports() {
           <select onchange="selectCustomerForVip(this.value)" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold">
             ${customers.map(c => `<option value="${c.key}" ${selectedCustomer && selectedCustomer.key===c.key?'selected':''}>${c.name} (${c.hoursCount} ساعة — ${c.phone})</option>`).join('')}
           </select>
+
+          <div class="grid grid-cols-2 gap-2 text-xs font-extrabold">
+            <button type="button" onclick="state.vipDiscountScope='current';render()"
+              class="p-2.5 rounded-xl border text-center ${state.vipDiscountScope==='current' ? 'bg-sky-500 text-white border-sky-300' : 'bg-slate-900 text-slate-400 border-slate-700'}">
+              ⚡ خصم فوري على الحجز الحالي
+            </button>
+            <button type="button" onclick="state.vipDiscountScope='next';render()"
+              class="p-2.5 rounded-xl border text-center ${state.vipDiscountScope==='next' ? 'bg-lime-400 text-slate-950 border-lime-200' : 'bg-slate-900 text-slate-400 border-slate-700'}">
+              🎟️ بطاقة خصم لحجز قادم
+            </button>
+          </div>
+
           <div class="grid grid-cols-2 gap-2 text-xs">
             <select onchange="state.vipDiscountPercent=Number(this.value);render()" class="p-2.5 rounded-xl bg-slate-900 border border-slate-700 font-bold">
               ${[0, 5, 10, 15, 20, 25, 30, 50].map(pct => `<option value="${pct}" ${Number(state.vipDiscountPercent)===pct?'selected':''}>خصم ${pct}%</option>`).join('')}
@@ -1788,6 +1877,14 @@ function renderAdminReports() {
               ${[0, 1, 2, 3, 4, 5].map(hrs => `<option value="${hrs}" ${Number(state.vipGiftHours)===hrs?'selected':''}>${hrs===0?'بدون ساعات هدية':`+${hrs} ساعة هدية`}</option>`).join('')}
             </select>
           </div>
+
+          ${activePerk && (Number(activePerk.discount_percent || 0) > 0 || Number(activePerk.gift_hours || 0) > 0) ? `
+            <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-700 text-[11px] text-sky-200 flex justify-between items-center">
+              <span>الحالة الحالية: <b>خصم ${activePerk.discount_percent || 0}%</b> (${activePerk.discount_scope === 'next' ? `بطاقة قادم: ${activePerk.voucher_cards || 1}` : 'خصم فوري'})</span>
+              <span class="text-lime-400 font-bold">هدايا: ${activePerk.gift_hours || 0} س</span>
+            </div>
+          ` : ''}
+
           <button type="button" onclick='applyVipPerks(${JSON.stringify(selectedCustomer)})' class="w-full py-3 rounded-2xl bg-lime-400 text-slate-950 font-black text-xs">
             تطبيق المكافأة الآن ✅
           </button>
