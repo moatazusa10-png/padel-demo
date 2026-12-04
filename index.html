@@ -1,0 +1,1864 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Padel Arena Pro — حجز ملاعب البادل</title>
+  <meta name="theme-color" content="#0b132b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link id="appManifest" rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Padel%20Arena%20Pro%22%2C%22short_name%22%3A%22Padel%20Arena%22%2C%22start_url%22%3A%22.%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%230b132b%22%2C%22theme_color%22%3A%22%230b132b%22%7D" />
+  <link id="appIcon" rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230b132b'/%3E%3Crect x='10' y='14' width='20' height='36' rx='4' fill='none' stroke='%2338bdf8' stroke-width='3'/%3E%3Crect x='34' y='14' width='20' height='36' rx='4' fill='none' stroke='%23a3e635' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23facc15'/%3E%3C/svg%3E" />
+  <link id="appleTouchIcon" rel="apple-touch-icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230b132b'/%3E%3Crect x='10' y='14' width='20' height='36' rx='4' fill='none' stroke='%2338bdf8' stroke-width='3'/%3E%3Crect x='34' y='14' width='20' height='36' rx='4' fill='none' stroke='%23a3e635' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23facc15'/%3E%3C/svg%3E" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Tajawal', sans-serif;
+      background: radial-gradient(circle at top, #1e293b 0%, #0f172a 100%);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .app-shell {
+      background: #f8fafc;
+      box-shadow: 0 25px 60px -15px rgba(2, 6, 23, 0.7);
+    }
+    .court-pill { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+    .slot-card { transition: all 0.16s ease; }
+    .slot-card:active { transform: scale(0.96); }
+  </style>
+</head>
+<body class="min-h-screen text-slate-800 pb-24">
+
+<div id="app" class="app-shell max-w-md mx-auto min-h-screen flex flex-col relative overflow-x-hidden">
+  <div class="p-10 text-center text-slate-500 font-bold">جاري تجهيز ملاعب البادل...</div>
+</div>
+
+<script>
+// ================= إعدادات الاتصال بـ SUPABASE (يتم استبدالها ببيانات مشروع العميل الجديد) =================
+const SUPABASE_URL = "https://jrmkguqtpphfaelytiym.supabase.co";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpybWtndXF0cHBoZmFlbHl0aXltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzODc0NTcsImV4cCI6MjExMTk2MzQ1N30.CljLX22Rai05CszoNuSLtNPefc0mNDL5oQ0NVsmbV_E";
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// ================= الحالة العامة للتطبيق (يدعم ملعبين مستقلين) =================
+const state = {
+  user: null,
+  profile: null,
+  courts: [
+    { id: 1, name: 'ملعب 1 (البانورامي)', badge: 'Court A', color: 'sky' },
+    { id: 2, name: 'ملعب 2 (VIP)', badge: 'Court B', color: 'lime' }
+  ],
+  selectedCourtId: 1,
+  settings: {
+    venue_name: 'Padel Arena Pro',
+    court1_name: 'ملعب 1 (البانورامي)',
+    court2_name: 'ملعب 2 (VIP)',
+    normal_price: 300,
+    peak_price: 450,
+    peak_from: 17,
+    deposit_percent: 30,
+    opening_hour: 8,
+    closing_hour: 24,
+    whatsapp: '201000000000',
+    vf_cash: '01000000000',
+    instapay: 'arena@instapay'
+  },
+  selectedDate: (function(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })(),
+  lastKnownToday: (function(){ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })(),
+  selectedHours: [], // مصفوفة ساعات على الملعب المختار حالياً
+  busySlots: [],     // حجوزات الملعب المختار في اليوم المختار
+  blockedSlots: [],  // إغلاقات الملعب المختار في اليوم المختار
+  myBookings: [],
+  allBookings: [],
+  allProfiles: [],
+  activeTab: 'book', // book | my | admin_sched | admin_settings | admin_users | admin_reports
+  authMode: 'customer_login', // customer_login | customer_signup | customer_reset | staff_login
+  payType: 'deposit',
+  payMethod: 'فودافون كاش',
+  payRef: '',
+  reportFilter: 'all',
+  reportCourtFilter: 'all', // all | 1 | 2
+  vipDiscountPercent: 0,
+  vipDiscountScope: 'next',
+  vipGiftHours: 0,
+  vipTargetKey: '',
+  whatsappNumbers: [],
+  newWhatsappInput: '',
+  vipPerks: {},
+  notifications: {},
+  inAppBanner: null,
+  lastWhatsAppUrl: '',
+  staffAddHour: null,
+  staffAddMode: 'registered',
+  staffSelectedCustomerId: '',
+  staffCustomerName: '',
+  staffCustomerPhone: '',
+  staffPaidInput: '',
+  staffUseVipDiscount: true,
+  staffUseGiftHour: false,
+  showAdminAddMemberForm: false,
+  newMemberName: '',
+  newMemberPhone: '',
+  newMemberPassword: '',
+  newMemberRole: 'customer',
+  newMemberActive: true
+};
+
+// ================= دوال الهوية والملاعب =================
+function getCourtBrandName() {
+  return String(state.settings?.venue_name || 'Padel Arena Pro').trim() || 'Padel Arena Pro';
+}
+
+function getBrandIconUrl() {
+  return "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230b132b'/%3E%3Crect x='10' y='14' width='20' height='36' rx='4' fill='none' stroke='%2338bdf8' stroke-width='3'/%3E%3Crect x='34' y='14' width='20' height='36' rx='4' fill='none' stroke='%23a3e635' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23facc15'/%3E%3C/svg%3E";
+}
+
+function getActiveCourt() {
+  return state.courts.find(c => Number(c.id) === Number(state.selectedCourtId)) || state.courts[0];
+}
+
+function getCourtNameById(cid) {
+  const found = state.courts.find(c => Number(c.id) === Number(cid));
+  if (found) return found.name;
+  return Number(cid) === 2 ? (state.settings.court2_name || 'ملعب 2') : (state.settings.court1_name || 'ملعب 1');
+}
+
+function selectCourt(courtId) {
+  if (Number(state.selectedCourtId) === Number(courtId)) return;
+  state.selectedCourtId = Number(courtId);
+  state.selectedHours = [];
+  refreshDayData().then(() => render());
+}
+
+function syncAppIdentity() {
+  const brandName = getCourtBrandName();
+  const iconUrl = getBrandIconUrl();
+  document.title = `${brandName} — ملعبين بادل`;
+  const iconEl = document.getElementById('appIcon');
+  if (iconEl) iconEl.setAttribute('href', iconUrl);
+  const appleEl = document.getElementById('appleTouchIcon');
+  if (appleEl) appleEl.setAttribute('href', iconUrl);
+}
+
+function returnToAppHome() {
+  state.inAppBanner = null;
+  if (state.user && state.profile) {
+    state.activeTab = isStaff() ? 'admin_sched' : 'book';
+    refreshDayData().then(() => render());
+  } else {
+    render();
+  }
+}
+
+function getLocalTodayStr(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function syncTodayDateIfRolledOver() {
+  const currentLocalToday = getLocalTodayStr();
+  if (!state.lastKnownToday) {
+    state.lastKnownToday = currentLocalToday;
+    return false;
+  }
+  if (state.lastKnownToday !== currentLocalToday) {
+    const prevToday = state.lastKnownToday;
+    state.lastKnownToday = currentLocalToday;
+    if (!state.selectedDate || state.selectedDate === prevToday || state.selectedDate < currentLocalToday) {
+      state.selectedDate = currentLocalToday;
+      state.selectedHours = [];
+      return true;
+    }
+  }
+  return false;
+}
+
+function fmtHour(h) {
+  const hr = h % 24;
+  if (hr === 0) return '12:00 ص';
+  if (hr === 12) return '12:00 م';
+  return hr > 12 ? `${hr - 12}:00 م` : `${hr}:00 ص`;
+}
+
+function fmtRanges(hours) {
+  if (!hours.length) return '';
+  const sorted = [...hours].sort((a, b) => a - b);
+  let ranges = [], start = sorted[0], prev = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === prev + 1) prev = sorted[i];
+    else {
+      ranges.push(`${fmtHour(start)} – ${fmtHour(prev + 1)}`);
+      start = prev = sorted[i];
+    }
+  }
+  ranges.push(`${fmtHour(start)} – ${fmtHour(prev + 1)}`);
+  return `${ranges.join(' ، ')} (${sorted.length} ساعة)`;
+}
+
+function normalizePhone(phone) {
+  return String(phone || '').replace(/\D/g, '');
+}
+
+function phoneToEmail(phone) {
+  return `${normalizePhone(phone)}@padel.local`;
+}
+
+function isStaff() {
+  return state.profile && (state.profile.role === 'admin' || state.profile.role === 'manager');
+}
+
+function isAdmin() {
+  return state.profile && state.profile.role === 'admin';
+}
+
+// ================= نظام VIP والأسعار والساعات المجانية =================
+function getCustomerKeysForIdentifier({ phone = '', customerId = '', name = '' }) {
+  const keys = [];
+  const cleanPhone = normalizePhone(phone);
+  if (cleanPhone) keys.push(`phone:${cleanPhone}`);
+  if (customerId) keys.push(`uid:${customerId}`);
+  const cleanName = String(name || '').trim();
+  if (cleanName) keys.push(`name:${cleanName}`);
+  return keys;
+}
+
+function getPerkByKeys(keys) {
+  for (const k of keys) {
+    if (k && state.vipPerks[k]) return { key: k, data: state.vipPerks[k] };
+  }
+  return { key: keys[0] || '', data: { discount_percent: 0, discount_scope: 'next', gift_hours: 0 } };
+}
+
+function getCurrentCustomerPerk() {
+  if (!state.profile) return { discount_percent: 0, discount_scope: 'next', gift_hours: 0 };
+  const keys = getCustomerKeysForIdentifier({
+    phone: state.profile.phone,
+    customerId: state.user?.id || state.profile.id,
+    name: state.profile.full_name
+  });
+  return getPerkByKeys(keys).data;
+}
+
+function getRawHourPrice(h) {
+  return h >= state.settings.peak_from ? Number(state.settings.peak_price) : Number(state.settings.normal_price);
+}
+
+function getHourPrice(h) {
+  const base = getRawHourPrice(h);
+  if (state.profile && !isStaff()) {
+    const perk = getCurrentCustomerPerk();
+    const disc = Number(perk.discount_percent || 0);
+    if (disc > 0) return Math.max(0, Math.round(base * (1 - disc / 100)));
+  }
+  return base;
+}
+
+function isAfterTodayDate() {
+  return String(state.selectedDate || '') > getLocalTodayStr();
+}
+
+function getAvailableGiftHoursCount() {
+  if (!state.profile || isStaff() || !isAfterTodayDate()) return 0;
+  return Math.max(0, Number(getCurrentCustomerPerk().gift_hours || 0));
+}
+
+function getFreeHoursMapForSelection() {
+  const giftCount = getAvailableGiftHoursCount();
+  const freeSet = new Set();
+  if (giftCount <= 0 || !state.selectedHours.length) return freeSet;
+  const sorted = [...state.selectedHours].sort((a, b) => a - b);
+  for (let i = 0; i < Math.min(giftCount, sorted.length); i++) freeSet.add(sorted[i]);
+  return freeSet;
+}
+
+function getEffectiveHourPriceForCustomer(h) {
+  return getFreeHoursMapForSelection().has(h) ? 0 : getHourPrice(h);
+}
+
+function calcCustomerSelectionTotal() {
+  return state.selectedHours.reduce((sum, h) => sum + getEffectiveHourPriceForCustomer(h), 0);
+}
+
+function calcCustomerPayAmounts() {
+  const total = calcCustomerSelectionTotal();
+  if (total === 0 || state.payType === 'full') return { total, paidNow: total, remaining: 0 };
+  const dep = Math.round((total * Number(state.settings.deposit_percent)) / 100);
+  return { total, paidNow: dep, remaining: total - dep };
+}
+
+function consumeGiftHoursAfterBooking(usedCount) {
+  if (!state.profile || usedCount <= 0) return;
+  const keys = getCustomerKeysForIdentifier({
+    phone: state.profile.phone,
+    customerId: state.user?.id || state.profile.id,
+    name: state.profile.full_name
+  });
+  const match = getPerkByKeys(keys);
+  if (match.key && state.vipPerks[match.key]) {
+    state.vipPerks[match.key].gift_hours = Math.max(0, Number(state.vipPerks[match.key].gift_hours || 0) - usedCount);
+    saveLocalPerks();
+  }
+}
+
+// ================= التخزين المحلي والإشعارات =================
+function loadLocalData() {
+  try { state.vipPerks = JSON.parse(localStorage.getItem('arena_padel_vip_perks') || '{}') || {}; } catch (_) { state.vipPerks = {}; }
+  try { state.notifications = JSON.parse(localStorage.getItem('arena_padel_notifications') || '{}') || {}; } catch (_) { state.notifications = {}; }
+}
+function saveLocalPerks() {
+  try { localStorage.setItem('arena_padel_vip_perks', JSON.stringify(state.vipPerks)); } catch (_) {}
+}
+function saveLocalNotifications() {
+  try { localStorage.setItem('arena_padel_notifications', JSON.stringify(state.notifications)); } catch (_) {}
+}
+
+function pushNotification(targetKey, title, message, type = 'info') {
+  if (!targetKey) return;
+  if (!Array.isArray(state.notifications[targetKey])) state.notifications[targetKey] = [];
+  if (state.notifications[targetKey].some(n => n.title === title && n.message === message && !n.read)) return;
+  state.notifications[targetKey].unshift({
+    id: 'n_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    title, message, type,
+    created_at: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+    read: false
+  });
+  state.notifications[targetKey] = state.notifications[targetKey].slice(0, 25);
+  saveLocalNotifications();
+}
+
+function notifyCustomerOnce({ phone = '', customerId = '', name = '' }, title, message, type = 'info') {
+  const keys = getCustomerKeysForIdentifier({ phone, customerId, name });
+  if (keys[0]) pushNotification(keys[0], title, message, type);
+}
+
+function showInAppBanner(title, message, type = 'success') {
+  state.inAppBanner = { title, message, type };
+  render();
+}
+function dismissInAppBanner() {
+  state.inAppBanner = null;
+  render();
+}
+
+function getMyNotifications() {
+  if (!state.profile) return [];
+  const keys = ['staff_all', ...getCustomerKeysForIdentifier({
+    phone: state.profile.phone,
+    customerId: state.user?.id || state.profile.id,
+    name: state.profile.full_name
+  })];
+  const list = [], seen = new Set();
+  for (const k of keys) {
+    if (k === 'staff_all' && !isStaff()) continue;
+    for (const item of (state.notifications[k] || [])) {
+      const sig = `${item.title}||${item.message}`;
+      if (!seen.has(sig)) { seen.add(sig); list.push(item); }
+    }
+  }
+  return list;
+}
+
+function markAllNotificationsRead() {
+  if (!state.profile) return;
+  const keys = ['staff_all', ...getCustomerKeysForIdentifier({
+    phone: state.profile.phone,
+    customerId: state.user?.id || state.profile.id,
+    name: state.profile.full_name
+  })];
+  for (const k of keys) {
+    if (Array.isArray(state.notifications[k])) state.notifications[k].forEach(n => { n.read = true; });
+  }
+  saveLocalNotifications();
+  render();
+}
+
+// ================= إدارة أرقام واتساب غير المحدودة =================
+function normalizeWhatsappListFromSettings() {
+  const savedList = Array.isArray(state.settings?.whatsapp_numbers) ? state.settings.whatsapp_numbers : [];
+  let list = savedList.map((item, idx) => {
+    if (typeof item === 'string') {
+      const clean = item.replace(/\D/g, '');
+      return clean ? { id: 'wa_' + idx + '_' + clean, phone: clean, active: true } : null;
+    }
+    if (item && typeof item === 'object') {
+      const clean = String(item.phone || '').replace(/\D/g, '');
+      return { id: item.id || ('wa_' + idx), phone: clean, active: item.active !== false };
+    }
+    return null;
+  }).filter(Boolean);
+
+  const fallbackSingle = String(state.settings?.whatsapp || '').replace(/\D/g, '');
+  if (!list.length && fallbackSingle) list = [{ id: 'wa_default_0', phone: fallbackSingle, active: true }];
+
+  try {
+    const localWaRaw = localStorage.getItem('arena_padel_whatsapp_numbers');
+    if (localWaRaw) {
+      const localList = JSON.parse(localWaRaw);
+      if (Array.isArray(localList) && localList.length) list = localList;
+    }
+  } catch (_) {}
+
+  state.whatsappNumbers = list;
+  syncPrimaryWhatsappField();
+}
+
+function syncPrimaryWhatsappField() {
+  const activeNums = (state.whatsappNumbers || []).filter(w => w.active !== false && String(w.phone || '').trim());
+  if (activeNums.length) state.settings.whatsapp = activeNums[0].phone;
+  else if ((state.whatsappNumbers || []).length) state.settings.whatsapp = state.whatsappNumbers[0].phone || '';
+  try { localStorage.setItem('arena_padel_whatsapp_numbers', JSON.stringify(state.whatsappNumbers || [])); } catch (_) {}
+}
+
+function getActiveWhatsappNumbers() {
+  if (!state.whatsappNumbers || !state.whatsappNumbers.length) normalizeWhatsappListFromSettings();
+  const active = (state.whatsappNumbers || []).filter(w => w.active !== false).map(w => String(w.phone || '').replace(/\D/g, '')).filter(Boolean);
+  if (active.length) return Array.from(new Set(active));
+  const fallback = String(state.settings?.whatsapp || '').replace(/\D/g, '');
+  return fallback ? [fallback] : [];
+}
+
+function addWhatsappNumberRow() {
+  const rawInput = document.getElementById('newWaNumberInput');
+  const val = String((rawInput ? rawInput.value : state.newWhatsappInput) || '').replace(/\D/g, '');
+  const id = 'wa_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  state.whatsappNumbers = state.whatsappNumbers || [];
+  if (val) {
+    state.whatsappNumbers.push({ id, phone: val, active: true });
+    state.newWhatsappInput = '';
+  } else {
+    state.whatsappNumbers.push({ id, phone: '', active: false });
+  }
+  syncPrimaryWhatsappField();
+  render();
+}
+
+function toggleWhatsappNumberActive(id) {
+  const item = (state.whatsappNumbers || []).find(w => w.id === id);
+  if (!item) return;
+  if (!item.active && !String(item.phone || '').replace(/\D/g, '').trim()) {
+    return alert('يرجى إدخال رقم الواتساب أولاً قبل تفعيله.');
+  }
+  item.phone = String(item.phone || '').replace(/\D/g, '');
+  item.active = !item.active;
+  syncPrimaryWhatsappField();
+  render();
+}
+
+function updateWhatsappNumberValue(id, rawVal) {
+  const item = (state.whatsappNumbers || []).find(w => w.id === id);
+  if (!item || item.active !== false) return;
+  item.phone = String(rawVal || '').replace(/\D/g, '');
+  syncPrimaryWhatsappField();
+}
+
+function clearWhatsappNumberValue(id) {
+  const item = (state.whatsappNumbers || []).find(w => w.id === id);
+  if (!item || item.active !== false) return;
+  item.phone = '';
+  syncPrimaryWhatsappField();
+  render();
+}
+
+function removeWhatsappNumberRow(id) {
+  state.whatsappNumbers = (state.whatsappNumbers || []).filter(w => w.id !== id);
+  syncPrimaryWhatsappField();
+  render();
+}
+
+function buildAdminWhatsAppUrlForNumber(cleanAdminWa, { titleText = 'إشعار حجز جديد للأدمن / المدير', courtName, customerName, customerPhone, dateStr, rangesStr, total, paidNow, remaining, payLabel, payMethod, ref }) {
+  const digits = String(cleanAdminWa || '').replace(/\D/g, '');
+  if (!digits) return '';
+  const msg = `*${titleText}*
+الملعب: ${courtName || getActiveCourt().name}
+العميل: ${customerName}
+الموبايل: ${customerPhone || '-'}
+التاريخ: ${dateStr}
+الميعاد: ${rangesStr}
+الإجمالي: ${total} ج
+نوع السداد: ${payLabel}
+المدفوع الآن: ${paidNow} ج
+المتبقي: ${remaining} ج
+وسيلة الدفع: ${payMethod} (مرجع: ${ref || '-'})`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`;
+}
+
+function sendAdminWhatsAppNotification(payload) {
+  const activeNums = getActiveWhatsappNumbers();
+  if (!activeNums.length) return;
+  const urls = activeNums.map(num => buildAdminWhatsAppUrlForNumber(num, payload)).filter(Boolean);
+  if (!urls.length) return;
+  state.lastWhatsAppUrl = urls[0];
+  urls.forEach((waUrl, idx) => {
+    setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = waUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }, idx * 450);
+  });
+}
+
+// ================= تحميل البيانات من SUPABASE =================
+async function initApp() {
+  loadLocalData();
+  const today = getLocalTodayStr();
+  state.lastKnownToday = today;
+  state.selectedDate = today;
+
+  setInterval(() => {
+    if (syncTodayDateIfRolledOver() && state.user) refreshDayData().then(() => render());
+  }, 30000);
+
+  if (SUPABASE_URL.includes("YOUR_NEW_SUPABASE")) {
+    render();
+    return;
+  }
+
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    if (session?.user) {
+      state.user = session.user;
+      await loadProfileAndData();
+    }
+  } catch (err) {
+    console.error('Init error:', err);
+  }
+  render();
+}
+
+async function loadProfileAndData() {
+  if (!state.user) return;
+  const { data: prof } = await sb.from('profiles').select('*').eq('id', state.user.id).single();
+  if (prof) {
+    if (!prof.active) {
+      alert('تم إيقاف هذا الحساب من قبل الإدارة.');
+      await sb.auth.signOut();
+      state.user = null;
+      state.profile = null;
+      render();
+      return;
+    }
+    state.profile = prof;
+  }
+
+  const { data: sett } = await sb.from('settings').select('*').eq('id', 1).single();
+  if (sett) state.settings = { ...state.settings, ...sett };
+  normalizeWhatsappListFromSettings();
+
+  const { data: courtsData } = await sb.from('courts').select('*').eq('active', true).order('id', { ascending: true });
+  if (courtsData && courtsData.length >= 2) {
+    state.courts = [
+      { id: courtsData[0].id, name: state.settings.court1_name || courtsData[0].name, badge: 'Court A', color: 'sky' },
+      { id: courtsData[1].id, name: state.settings.court2_name || courtsData[1].name, badge: 'Court B', color: 'lime' }
+    ];
+  } else {
+    state.courts = [
+      { id: 1, name: state.settings.court1_name || 'ملعب 1 (البانورامي)', badge: 'Court A', color: 'sky' },
+      { id: 2, name: state.settings.court2_name || 'ملعب 2 (VIP)', badge: 'Court B', color: 'lime' }
+    ];
+  }
+
+  if (isStaff() && state.activeTab === 'book') state.activeTab = 'admin_sched';
+  await refreshDayData();
+}
+
+async function refreshDayData() {
+  if (!state.user) return;
+  const d = state.selectedDate;
+  const cid = Number(state.selectedCourtId);
+
+  const { data: busy } = await sb.rpc('get_busy_slots', { p_court_id: cid, p_from: d, p_to: d });
+  state.busySlots = busy || [];
+
+  const { data: blocks } = await sb.from('slot_blocks').select('*').eq('court_id', cid).eq('booking_date', d);
+  state.blockedSlots = blocks || [];
+
+  if (isStaff()) {
+    const { data: allB } = await sb.from('bookings').select('*').order('booking_date', { ascending: false }).order('start_hour', { ascending: true });
+    state.allBookings = allB || [];
+    const { data: profs } = await sb.from('profiles').select('*').order('created_at', { ascending: false });
+    state.allProfiles = profs || [];
+  } else {
+    const { data: myB } = await sb.from('bookings').select('*').eq('customer_id', state.user.id).order('booking_date', { ascending: false }).order('start_hour', { ascending: true });
+    state.myBookings = myB || [];
+  }
+}
+
+// ================= عمليات المصادقة =================
+async function handleAuth(e) {
+  e.preventDefault();
+  if (SUPABASE_URL.includes("YOUR_NEW_SUPABASE")) {
+    return alert('يرجى وضع رابط ومفتاح Supabase الخاص بالمشروع الجديد في أعلى الكود أولاً.');
+  }
+  const fd = new FormData(e.target);
+
+  try {
+    if (state.authMode === 'customer_reset') {
+      const cleanPhone = normalizePhone(fd.get('phone'));
+      const newPass = String(fd.get('new_password') || '').trim();
+      const confirmPass = String(fd.get('confirm_password') || '').trim();
+      if (!cleanPhone) return alert('يرجى إدخال رقم الموبايل المسجل');
+      if (newPass.length < 6) return alert('كلمة السر الجديدة يجب ألا تقل عن 6 أحرف');
+      if (newPass !== confirmPass) return alert('كلمتا السر غير متطابقتين');
+
+      const { data, error } = await sb.rpc('reset_customer_password', { p_phone: cleanPhone, p_new_password: newPass });
+      if (error) return alert('تعذر تغيير كلمة السر: ' + error.message);
+      if (data && data.success === false) return alert(data.message || 'لم يتم العثور على حساب بهذا الرقم');
+
+      alert('تم تغيير كلمة السر بنجاح ✅');
+      state.authMode = 'customer_login';
+      render();
+      return;
+    }
+
+    const password = String(fd.get('password') || '').trim();
+    if (state.authMode === 'customer_signup') {
+      const name = String(fd.get('full_name') || '').trim();
+      const phone = String(fd.get('phone') || '').trim();
+      if (!name || !phone || password.length < 6) return alert('يرجى إدخال الاسم ورقم الموبايل وكلمة سر لا تقل عن 6 أحرف');
+      const { data, error } = await sb.auth.signUp({
+        email: phoneToEmail(phone),
+        password,
+        options: { data: { full_name: name, phone } }
+      });
+      if (error) throw error;
+      if (data.user) {
+        state.user = data.user;
+        await loadProfileAndData();
+        render();
+      }
+    } else if (state.authMode === 'customer_login') {
+      const phone = String(fd.get('phone') || '').trim();
+      const { data, error } = await sb.auth.signInWithPassword({ email: phoneToEmail(phone), password });
+      if (error) throw error;
+      state.user = data.user;
+      await loadProfileAndData();
+      render();
+    } else if (state.authMode === 'staff_login') {
+      const loginId = String(fd.get('login_id') || '').trim();
+      const email = loginId.includes('@') ? loginId : phoneToEmail(loginId);
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      state.user = data.user;
+      await loadProfileAndData();
+      if (!isStaff()) {
+        await sb.auth.signOut();
+        state.user = null;
+        state.profile = null;
+        alert('هذا الحساب ليس لديه صلاحيات إدارة.');
+      }
+      render();
+    }
+  } catch (err) {
+    alert('خطأ في الدخول: ' + (err.message || 'تأكد من البيانات'));
+  }
+}
+
+async function logout() {
+  await sb.auth.signOut();
+  state.user = null;
+  state.profile = null;
+  state.selectedHours = [];
+  state.inAppBanner = null;
+  state.activeTab = 'book';
+  state.authMode = 'customer_login';
+  render();
+}
+
+// ================= عمليات الحجز والعملاء =================
+function toggleHour(h) {
+  const idx = state.selectedHours.indexOf(h);
+  if (idx >= 0) state.selectedHours.splice(idx, 1);
+  else state.selectedHours.push(h);
+  render();
+}
+
+async function confirmBooking() {
+  if (!state.selectedHours.length) return alert('اختر ساعة واحدة على الأقل');
+  const ref = document.getElementById('payRefInput')?.value.trim() || state.profile.phone || '';
+  if (!ref) return alert('يرجى إدخال رقم المحفظة أو مرجع التحويل');
+
+  const activeCourt = getActiveCourt();
+  const sorted = [...state.selectedHours].sort((a, b) => a - b);
+  const freeSet = getFreeHoursMapForSelection();
+  const usedGiftCount = freeSet.size;
+  const { total, paidNow, remaining } = calcCustomerPayAmounts();
+  const perk = getCurrentCustomerPerk();
+  const hasDisc = Number(perk.discount_percent || 0) > 0;
+  const payLabel = total === 0 ? 'ساعة هدية مجانية 🎁' : (state.payType === 'full' ? 'مدفوع بالكامل 💯' : 'عربون فقط ✅');
+  const payInfoStr = `${payLabel} | ${state.payMethod} (مرجع: ${ref})${usedGiftCount > 0 ? ` | هدية ${usedGiftCount} ساعة` : ''}${hasDisc ? ` | خصم مميز ${perk.discount_percent}%` : ''}`;
+
+  let remainingPaidToDistribute = paidNow;
+  const rows = sorted.map((h, idx) => {
+    const isFreeHour = freeSet.has(h);
+    const hPrice = isFreeHour ? 0 : getHourPrice(h);
+    let hPaid = 0;
+    if (isFreeHour || hPrice === 0) hPaid = 0;
+    else if (state.payType === 'full') hPaid = hPrice;
+    else if (idx === sorted.length - 1) hPaid = remainingPaidToDistribute;
+    else {
+      hPaid = Math.round((hPrice * Number(state.settings.deposit_percent)) / 100);
+      remainingPaidToDistribute -= hPaid;
+    }
+    return {
+      court_id: Number(activeCourt.id),
+      booking_date: state.selectedDate,
+      start_hour: h,
+      customer_id: state.user.id,
+      customer_name: state.profile.full_name,
+      customer_phone: state.profile.phone || '',
+      price: hPrice,
+      paid: hPaid,
+      source: 'app',
+      status: 'confirmed',
+      payment_info: isFreeHour ? `ساعة هدية مجانية 🎁 | ${state.payMethod} (مرجع: ${ref})` : payInfoStr
+    };
+  });
+
+  const { error } = await sb.from('bookings').insert(rows);
+  if (error) {
+    alert('تعذر إتمام الحجز (ربما تم حجز إحدى الساعات للتو): ' + error.message);
+    await refreshDayData();
+    render();
+    return;
+  }
+
+  if (usedGiftCount > 0) consumeGiftHoursAfterBooking(usedGiftCount);
+  const rangesStr = fmtRanges(sorted);
+  notifyCustomerOnce(
+    { phone: state.profile.phone, customerId: state.user.id, name: state.profile.full_name },
+    'تأكيد حجزك ✅',
+    `تم تأكيد حجزك في (${activeCourt.name}) يوم ${state.selectedDate} في ${rangesStr} بإجمالي ${total} ج.`,
+    'success'
+  );
+  pushNotification(
+    'staff_all',
+    `حجز جديد — ${activeCourt.name} 🔔`,
+    `حجز ${state.profile.full_name} في (${activeCourt.name}) يوم ${state.selectedDate} (${rangesStr}) — مدفوع ${paidNow} ج.`,
+    'booking'
+  );
+
+  state.selectedHours = [];
+  await refreshDayData();
+  state.activeTab = 'my';
+  showInAppBanner('تم تأكيد الحجز وإرسال الإشعار ✅', `تم تسجيل الحجز في ${activeCourt.name} (${rangesStr}).`, 'success');
+
+  sendAdminWhatsAppNotification({
+    titleText: 'إشعار حجز جديد للأدمن / المدير',
+    courtName: activeCourt.name,
+    customerName: state.profile.full_name,
+    customerPhone: state.profile.phone || '-',
+    dateStr: state.selectedDate,
+    rangesStr,
+    total, paidNow, remaining, payLabel, payMethod: state.payMethod, ref
+  });
+}
+
+async function cancelMyBooking(id) {
+  if (!confirm('هل تريد إلغاء هذا الحجز؟')) return;
+  const target = state.myBookings.find(b => String(b.id) === String(id));
+  const targetId = target ? target.id : id;
+  const courtName = getCourtNameById(target?.court_id || 1);
+
+  let cancelledInDb = false;
+  try {
+    const { data: updatedRows, error } = await sb.from('bookings').update({ status: 'cancelled' }).eq('id', targetId).select();
+    if (!error && Array.isArray(updatedRows) && updatedRows.length > 0) cancelledInDb = true;
+    else {
+      const { data: rpcRes, error: rpcErr } = await sb.rpc('cancel_customer_booking', { p_booking_id: targetId });
+      if (!rpcErr && rpcRes !== false) cancelledInDb = true;
+    }
+  } catch (_) {}
+
+  const dateStr = target?.booking_date || state.selectedDate;
+  const hourStr = target ? `${fmtHour(target.start_hour)} – ${fmtHour(target.start_hour + 1)}` : '';
+  if (target) target.status = 'cancelled';
+
+  if (cancelledInDb) {
+    notifyCustomerOnce({ phone: state.profile.phone, customerId: state.user.id, name: state.profile.full_name }, 'إلغاء حجز ❌', `تم إلغاء حجزك في (${courtName}) يوم ${dateStr} (${hourStr}).`, 'cancel');
+    pushNotification('staff_all', `إلغاء حجز — ${courtName} ❌`, `ألغى ${state.profile.full_name} حجز (${courtName}) يوم ${dateStr} (${hourStr}).`, 'cancel');
+    await refreshDayData();
+    showInAppBanner('تم إلغاء الحجز ❌', `تم إلغاء الحجز في ${courtName} وإشعار الإدارة.`, 'cancel');
+  } else {
+    render();
+    showInAppBanner('تم إرسال طلب الإلغاء للإدارة ❌', `تم إرسال طلب إلغاء حجز ${courtName} عبر واتساب.`, 'cancel');
+    sendAdminWhatsAppNotification({
+      titleText: 'طلب إلغاء حجز من عميل',
+      courtName,
+      customerName: state.profile.full_name,
+      customerPhone: state.profile.phone || '-',
+      dateStr,
+      rangesStr: hourStr || '-',
+      total: Number(target?.price || 0),
+      paidNow: Number(target?.paid || 0),
+      remaining: Math.max(0, Number(target?.price || 0) - Number(target?.paid || 0)),
+      payLabel: 'طلب إلغاء حجز ❌',
+      payMethod: 'طلب عميل',
+      ref: state.profile.phone || '-'
+    });
+  }
+}
+
+// ================= عمليات الإدارة (الحجوزات + إضافة أعضاء + الإعدادات + VIP) =================
+function getCustomerPerkByProfileOrContact({ phone = '', customerId = '', name = '' }) {
+  return getPerkByKeys(getCustomerKeysForIdentifier({ phone, customerId, name })).data;
+}
+
+function calcStaffHourPrice(h, customerObj = null) {
+  const base = getRawHourPrice(h);
+  if (state.staffUseGiftHour) return 0;
+  if (state.staffUseVipDiscount && customerObj) {
+    const perk = getCustomerPerkByProfileOrContact({
+      phone: customerObj.phone || '',
+      customerId: customerObj.id || '',
+      name: customerObj.full_name || ''
+    });
+    const disc = Number(perk.discount_percent || 0);
+    if (disc > 0) return Math.max(0, Math.round(base * (1 - disc / 100)));
+  }
+  return base;
+}
+
+function openStaffBookingModal(h) {
+  state.staffAddHour = h;
+  const registeredCustomers = state.allProfiles.filter(p => p.active !== false);
+  if (!state.staffSelectedCustomerId && registeredCustomers.length) state.staffSelectedCustomerId = registeredCustomers[0].id;
+  const selCust = registeredCustomers.find(p => p.id === state.staffSelectedCustomerId);
+  state.staffCustomerName = state.staffAddMode === 'registered' && selCust ? selCust.full_name : '';
+  state.staffCustomerPhone = state.staffAddMode === 'registered' && selCust ? (selCust.phone || '') : '';
+  state.staffPaidInput = String(calcStaffHourPrice(h, selCust));
+  render();
+}
+
+function closeStaffBookingModal() {
+  state.staffAddHour = null;
+  render();
+}
+
+async function submitStaffManualOrRegisteredBooking(e) {
+  e.preventDefault();
+  const h = state.staffAddHour;
+  if (h === null || h === undefined) return;
+  const activeCourt = getActiveCourt();
+
+  let cId = null, cName = '', cPhone = '', custObj = null;
+  if (state.staffAddMode === 'registered') {
+    custObj = state.allProfiles.find(p => p.id === state.staffSelectedCustomerId);
+    if (!custObj) return alert('يرجى اختيار عميل مسجل');
+    cId = custObj.id; cName = custObj.full_name; cPhone = custObj.phone || '';
+  } else {
+    cName = String(state.staffCustomerName || '').trim();
+    cPhone = String(state.staffCustomerPhone || '').trim();
+    if (!cName) return alert('يرجى إدخال اسم العميل');
+    custObj = { full_name: cName, phone: cPhone };
+  }
+
+  const finalPrice = calcStaffHourPrice(h, custObj);
+  const paid = Math.max(0, parseInt(state.staffPaidInput || '0', 10));
+  const perkMatch = getPerkByKeys(getCustomerKeysForIdentifier({ phone: cPhone, customerId: cId, name: cName }));
+  const perk = perkMatch.data;
+
+  let noteParts = [state.staffAddMode === 'registered' ? 'عميل مسجل' : 'حجز يدوي'];
+  if (state.staffUseGiftHour && Number(perk.gift_hours || 0) > 0) {
+    noteParts.push('ساعة هدية مجانية 🎁');
+    if (perkMatch.key && state.vipPerks[perkMatch.key]) {
+      state.vipPerks[perkMatch.key].gift_hours = Math.max(0, Number(state.vipPerks[perkMatch.key].gift_hours || 0) - 1);
+      saveLocalPerks();
+    }
+  } else if (state.staffUseVipDiscount && Number(perk.discount_percent || 0) > 0) {
+    noteParts.push(`خصم مميز ${perk.discount_percent}% ⭐`);
+  }
+
+  const payInfo = paid >= finalPrice ? `مدفوع بالكامل 💯 | ${noteParts.join(' • ')}` : `عربون ✅ | ${noteParts.join(' • ')}`;
+
+  const { error } = await sb.from('bookings').insert({
+    court_id: Number(activeCourt.id),
+    booking_date: state.selectedDate,
+    start_hour: h,
+    customer_id: cId,
+    customer_name: cName,
+    customer_phone: cPhone,
+    price: finalPrice,
+    paid,
+    source: state.staffAddMode === 'registered' ? 'app' : 'manual',
+    status: 'confirmed',
+    payment_info: payInfo
+  });
+  if (error) return alert('خطأ في تسجيل الحجز: ' + error.message);
+
+  const hourRange = `${fmtHour(h)} – ${fmtHour(h + 1)}`;
+  state.staffAddHour = null;
+  await refreshDayData();
+  showInAppBanner('تم تسجيل الحجز ✅', `تم حجز ${hourRange} في (${activeCourt.name}) للعميل ${cName}.`, 'success');
+
+  sendAdminWhatsAppNotification({
+    titleText: 'إشعار حجز جديد للأدمن / المدير',
+    courtName: activeCourt.name,
+    customerName: cName,
+    customerPhone: cPhone || '-',
+    dateStr: state.selectedDate,
+    rangesStr: hourRange,
+    total: finalPrice, paidNow: paid, remaining: Math.max(0, finalPrice - paid),
+    payLabel: noteParts.join(' • '),
+    payMethod: state.staffAddMode === 'registered' ? 'حساب مسجل' : 'حجز يدوي',
+    ref: state.profile?.full_name || 'الإدارة'
+  });
+}
+
+async function staffCollectRemaining(booking) {
+  if (!confirm(`تأكيد تحصيل المتبقي (${booking.price - booking.paid} ج) من ${booking.customer_name}؟`)) return;
+  const { error } = await sb.from('bookings').update({ paid: booking.price, payment_info: booking.payment_info + ' + تم تحصيل المتبقي ✅' }).eq('id', booking.id);
+  if (error) return alert(error.message);
+  await refreshDayData();
+  render();
+}
+
+async function staffCancelBooking(id) {
+  if (!confirm('إلغاء هذا الحجز وإتاحة الساعة؟')) return;
+  const target = state.allBookings.find(b => b.id === id);
+  const { error } = await sb.from('bookings').update({ status: 'cancelled' }).eq('id', id);
+  if (error) return alert(error.message);
+  await refreshDayData();
+  showInAppBanner('تم إلغاء الحجز ❌', `تم إلغاء حجز ${target?.customer_name || 'العميل'} وإتاحة الساعة.`, 'cancel');
+}
+
+async function toggleBlockHour(h, existingBlock) {
+  const cid = Number(state.selectedCourtId);
+  if (existingBlock) {
+    await sb.from('slot_blocks').delete().eq('id', existingBlock.id);
+  } else {
+    const reason = prompt('سبب إغلاق الساعة (مثلاً: صيانة / بطولة):', 'غير متاح') || 'غير متاح';
+    await sb.from('slot_blocks').insert({ court_id: cid, booking_date: state.selectedDate, start_hour: h, reason });
+  }
+  await refreshDayData();
+  render();
+}
+
+async function saveSettings(e) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const cleanList = (state.whatsappNumbers || []).map(w => ({ id: w.id, phone: String(w.phone || '').replace(/\D/g, ''), active: w.active !== false })).filter(w => w.phone.length > 0);
+  const activeNums = cleanList.filter(w => w.active).map(w => w.phone);
+  const primaryWa = activeNums[0] || (cleanList[0]?.phone || fd.get('whatsapp') || '');
+
+  const c1Name = String(fd.get('court1_name') || 'ملعب 1 (البانورامي)').trim();
+  const c2Name = String(fd.get('court2_name') || 'ملعب 2 (VIP)').trim();
+
+  const updates = {
+    venue_name: fd.get('venue_name'),
+    court1_name: c1Name,
+    court2_name: c2Name,
+    normal_price: Number(fd.get('normal_price')),
+    peak_price: Number(fd.get('peak_price')),
+    peak_from: Number(fd.get('peak_from')),
+    deposit_percent: Number(fd.get('deposit_percent')),
+    opening_hour: Number(fd.get('opening_hour')),
+    closing_hour: Number(fd.get('closing_hour')),
+    whatsapp: primaryWa,
+    vf_cash: fd.get('vf_cash'),
+    instapay: fd.get('instapay')
+  };
+
+  let { error } = await sb.from('settings').update({ ...updates, whatsapp_numbers: cleanList }).eq('id', 1);
+  if (error) {
+    const fallback = {
+      venue_name: updates.venue_name,
+      normal_price: updates.normal_price,
+      peak_price: updates.peak_price,
+      peak_from: updates.peak_from,
+      deposit_percent: updates.deposit_percent,
+      opening_hour: updates.opening_hour,
+      closing_hour: updates.closing_hour,
+      whatsapp: updates.whatsapp,
+      vf_cash: updates.vf_cash,
+      instapay: updates.instapay
+    };
+    const res2 = await sb.from('settings').update(fallback).eq('id', 1);
+    error = res2.error;
+  }
+  if (error) return alert('خطأ في الحفظ: ' + error.message);
+
+  // تحديث أسماء الملاعب في جدول courts أيضاً
+  await sb.from('courts').update({ name: c1Name }).eq('id', 1);
+  await sb.from('courts').update({ name: c2Name }).eq('id', 2);
+
+  state.courts[0].name = c1Name;
+  state.courts[1].name = c2Name;
+  state.whatsappNumbers = cleanList;
+  syncPrimaryWhatsappField();
+  state.settings = { ...state.settings, ...updates, whatsapp_numbers: cleanList };
+  alert('تم حفظ الإعدادات وأسماء الملعبين بنجاح ✅');
+  render();
+}
+
+async function adminCreateMember(e) {
+  e.preventDefault();
+  if (!isAdmin()) return alert('هذه الصلاحية متاحة للأدمن فقط.');
+  const fullName = String(state.newMemberName || '').trim();
+  const cleanPhone = normalizePhone(state.newMemberPhone);
+  const password = String(state.newMemberPassword || '').trim();
+  const role = ['customer', 'manager', 'admin'].includes(state.newMemberRole) ? state.newMemberRole : 'customer';
+  const active = Boolean(state.newMemberActive);
+
+  if (!fullName) return alert('يرجى إدخال اسم العضو');
+  if (!cleanPhone) return alert('يرجى إدخال رقم موبايل صحيح');
+  if (password.length < 6) return alert('كلمة السر يجب ألا تقل عن 6 أحرف');
+
+  let createdUserId = null;
+  let createdViaRpc = false;
+  try {
+    const { data: rpcData, error: rpcErr } = await sb.rpc('admin_create_user', {
+      p_full_name: fullName, p_phone: cleanPhone, p_password: password, p_role: role, p_active: active
+    });
+    if (!rpcErr && rpcData) {
+      if (rpcData.success === false) return alert(rpcData.message || 'تعذر إنشاء العضو');
+      createdViaRpc = true;
+      createdUserId = rpcData.user_id || rpcData.id || null;
+    }
+  } catch (_) {}
+
+  if (!createdViaRpc) {
+    const tempClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+    });
+    const { data: signUpData, error: signUpErr } = await tempClient.auth.signUp({
+      email: phoneToEmail(cleanPhone),
+      password,
+      options: { data: { full_name: fullName, phone: cleanPhone } }
+    });
+    if (signUpErr) return alert('تعذر إضافة العضو: ' + signUpErr.message);
+    createdUserId = signUpData?.user?.id || null;
+  }
+
+  if (createdUserId) {
+    await sb.from('profiles').upsert({ id: createdUserId, full_name: fullName, phone: cleanPhone, role, active }, { onConflict: 'id' });
+  }
+
+  state.newMemberName = '';
+  state.newMemberPhone = '';
+  state.newMemberPassword = '';
+  state.newMemberRole = 'customer';
+  state.newMemberActive = true;
+  state.showAdminAddMemberForm = false;
+
+  await refreshDayData();
+  showInAppBanner('تم إضافة العضو بنجاح ✅', `تم إنشاء حساب (${fullName}) برقم ${cleanPhone}.`, 'success');
+}
+
+async function updateUserRole(userId, newRole) {
+  const { error } = await sb.from('profiles').update({ role: newRole }).eq('id', userId);
+  if (error) return alert(error.message);
+  await refreshDayData();
+  render();
+}
+
+async function toggleUserActive(userId, currentActive) {
+  const { error } = await sb.from('profiles').update({ active: !currentActive }).eq('id', userId);
+  if (error) return alert(error.message);
+  await refreshDayData();
+  render();
+}
+
+async function adminEditUserName(profile) {
+  const nextName = prompt('أدخل الاسم الجديد للمستخدم:', profile.full_name || '');
+  if (nextName === null || !nextName.trim()) return;
+  const { error } = await sb.from('profiles').update({ full_name: nextName.trim() }).eq('id', profile.id);
+  if (error) return alert(error.message);
+  if (state.user && state.user.id === profile.id) state.profile.full_name = nextName.trim();
+  await refreshDayData();
+  render();
+}
+
+async function adminResetUserPassword(profile) {
+  const newPass = prompt(`أدخل كلمة السر الجديدة للحساب (${profile.full_name}):`, '');
+  if (newPass === null) return;
+  if (newPass.trim().length < 6) return alert('كلمة السر يجب ألا تقل عن 6 أحرف');
+  const { data, error } = await sb.rpc('admin_set_user_password', { p_user_id: profile.id, p_new_password: newPass.trim() });
+  if (error) return alert('تعذر تغيير كلمة السر: ' + error.message);
+  if (data && data.success === false) return alert(data.message || 'لم يتم تغيير كلمة السر');
+  alert('تم تعيين كلمة السر الجديدة بنجاح ✅');
+}
+
+// ================= تحليلات العملاء والامتيازات VIP =================
+function getFilteredBookingsForReport() {
+  let confirmed = state.allBookings.filter(b => b.status === 'confirmed');
+  if (state.reportCourtFilter !== 'all') {
+    confirmed = confirmed.filter(b => Number(b.court_id) === Number(state.reportCourtFilter));
+  }
+  if (state.reportFilter === 'today') return confirmed.filter(b => b.booking_date === state.selectedDate);
+  if (state.reportFilter === 'month') {
+    const prefix = (state.selectedDate || getLocalTodayStr()).slice(0, 7);
+    return confirmed.filter(b => String(b.booking_date || '').startsWith(prefix));
+  }
+  return confirmed;
+}
+
+function buildCustomerAnalytics(bookingsList) {
+  const map = new Map();
+  for (const b of bookingsList) {
+    const cleanPhone = normalizePhone(b.customer_phone);
+    const cleanName = String(b.customer_name || 'عميل').trim() || 'عميل';
+    const key = cleanPhone ? `phone:${cleanPhone}` : (b.customer_id ? `uid:${b.customer_id}` : `name:${cleanName}`);
+    if (!map.has(key)) {
+      map.set(key, { key, name: cleanName, phone: b.customer_phone || '-', customer_id: b.customer_id || '', hoursCount: 0, totalSpent: 0, lastDate: b.booking_date || '' });
+    }
+    const entry = map.get(key);
+    entry.hoursCount += 1;
+    entry.totalSpent += Number(b.price || 0);
+    if (b.booking_date && b.booking_date > entry.lastDate) entry.lastDate = b.booking_date;
+  }
+  return Array.from(map.values()).sort((a, b) => b.hoursCount - a.hoursCount || b.totalSpent - a.totalSpent);
+}
+
+function getCustomerPerk(key) {
+  return state.vipPerks[key] || { discount_percent: 0, discount_scope: 'next', gift_hours: 0 };
+}
+
+function selectCustomerForVip(key) {
+  state.vipTargetKey = key;
+  const perk = getCustomerPerk(key);
+  state.vipDiscountPercent = Number(perk.discount_percent || 0);
+  state.vipDiscountScope = perk.discount_scope === 'current' ? 'current' : 'next';
+  state.vipGiftHours = 0;
+  render();
+}
+
+async function applyVipPerks(customerObj) {
+  if (!customerObj || !customerObj.key) return alert('اختر عميلاً أولاً');
+  const disc = Math.min(90, Math.max(0, Number(state.vipDiscountPercent || 0)));
+  const scope = state.vipDiscountScope === 'current' ? 'current' : 'next';
+  const gift = Math.min(100, Math.max(0, Number(state.vipGiftHours || 0)));
+  const current = getCustomerPerk(customerObj.key);
+  const updated = {
+    discount_percent: disc,
+    discount_scope: scope,
+    gift_hours: Number(current.gift_hours || 0) + gift,
+    customer_name: customerObj.name,
+    phone: customerObj.phone
+  };
+  state.vipPerks[customerObj.key] = updated;
+  saveLocalPerks();
+  state.vipGiftHours = 0;
+  showInAppBanner('تم تحديث امتيازات العميل ⭐', `خصم ${disc}% • ساعات مهداة: ${updated.gift_hours} ساعة للعميل ${customerObj.name}.`, 'vip');
+}
+
+// ================= مكون شريط التبديل بين الملعبين =================
+function renderCourtSwitcher() {
+  const c1 = state.courts[0];
+  const c2 = state.courts[1];
+  const isC1 = Number(state.selectedCourtId) === Number(c1.id);
+
+  return `
+    <div class="bg-[#0b132b] px-4 pt-2 pb-4 rounded-b-3xl shadow-md">
+      <div class="text-[11px] text-sky-300/80 font-bold mb-2 flex justify-between items-center">
+        <span>اختر الملعب المطلوب:</span>
+        <span class="text-lime-400">2 ملاعب متاحة</span>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <button type="button" onclick="selectCourt(${c1.id})"
+          class="court-pill p-3 rounded-2xl border text-right relative overflow-hidden ${isC1
+            ? 'bg-gradient-to-l from-sky-500 to-blue-600 text-white border-sky-300 shadow-lg'
+            : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:border-sky-500/50'}">
+          <div class="flex justify-between items-center">
+            <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${isC1 ? 'bg-white/20 text-white' : 'bg-slate-800 text-sky-400'}">${c1.badge}</span>
+            <span class="text-base">🏟️</span>
+          </div>
+          <div class="font-extrabold text-xs mt-1.5 truncate">${c1.name}</div>
+        </button>
+
+        <button type="button" onclick="selectCourt(${c2.id})"
+          class="court-pill p-3 rounded-2xl border text-right relative overflow-hidden ${!isC1
+            ? 'bg-gradient-to-l from-lime-400 to-emerald-500 text-slate-950 border-lime-200 shadow-lg'
+            : 'bg-slate-900/90 text-slate-300 border-slate-700 hover:border-lime-400/50'}">
+          <div class="flex justify-between items-center">
+            <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${!isC1 ? 'bg-slate-950/15 text-slate-950' : 'bg-slate-800 text-lime-400'}">${c2.badge}</span>
+            <span class="text-base">⚡</span>
+          </div>
+          <div class="font-extrabold text-xs mt-1.5 truncate">${c2.name}</div>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+// ================= واجهات العرض =================
+function renderAuth() {
+  const isStaffLogin = state.authMode === 'staff_login';
+  const isReset = state.authMode === 'customer_reset';
+
+  return `
+    <div class="bg-[#0b132b] text-white p-6 rounded-b-[2rem] shadow-xl border-b border-sky-900/50">
+      <div class="flex justify-between items-center gap-2">
+        <div class="flex items-center gap-3">
+          <div class="w-12 h-12 rounded-2xl bg-slate-900 border border-sky-400/40 flex items-center justify-center shadow-inner">
+            <img src="${getBrandIconUrl()}" alt="${getCourtBrandName()}" class="w-8 h-8" />
+          </div>
+          <div>
+            <div class="text-xl font-black text-sky-400 tracking-tight">${getCourtBrandName()}</div>
+            <p class="text-xs text-lime-300 font-bold mt-0.5">حجز فوري لملعبين بادل 🎾</p>
+          </div>
+        </div>
+        <button onclick="state.authMode='${isStaffLogin ? 'customer_login' : 'staff_login'}';render()"
+          class="text-xs px-3 py-2 rounded-xl bg-slate-900 border border-sky-500/30 text-sky-300 font-bold">
+          ${isStaffLogin ? '👤 العملاء' : '🔐 الإدارة'}
+        </button>
+      </div>
+    </div>
+
+    ${SUPABASE_URL.includes("YOUR_NEW_SUPABASE") ? `
+      <div class="m-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1">
+        <div class="font-extrabold">⚠️ وضع المعاينة (غير مربوط بقاعدة بيانات بعد)</div>
+        <div>لاستخدام التطبيق لايف، أضف <b>SUPABASE_URL</b> و <b>SUPABASE_ANON_KEY</b> الخاصين بالمشروع الجديد.</div>
+      </div>
+    ` : ''}
+
+    <div class="p-6 flex-1">
+      ${!isStaffLogin && !isReset ? `
+        <div class="grid grid-cols-2 bg-slate-200/70 p-1 rounded-2xl mb-6 font-extrabold text-sm">
+          <button onclick="state.authMode='customer_login';render()"
+            class="py-2.5 rounded-xl ${state.authMode==='customer_login' ? 'bg-[#0b132b] text-white shadow' : 'text-slate-600'}">
+            تسجيل الدخول
+          </button>
+          <button onclick="state.authMode='customer_signup';render()"
+            class="py-2.5 rounded-xl ${state.authMode==='customer_signup' ? 'bg-[#0b132b] text-white shadow' : 'text-slate-600'}">
+            عضوية جديدة
+          </button>
+        </div>
+      ` : isReset ? `
+        <div class="mb-5 p-3 bg-sky-50 border border-sky-200 rounded-2xl text-sky-950 text-xs font-bold flex justify-between items-center">
+          <span>استعادة كلمة السر برقم الموبايل</span>
+          <button type="button" onclick="state.authMode='customer_login';render()" class="underline text-sky-700">رجوع</button>
+        </div>
+      ` : `
+        <div class="mb-5 p-3 bg-slate-900 text-lime-300 rounded-2xl text-xs font-bold">
+          بوابة إدارة الملاعب (Admin / Manager)
+        </div>
+      `}
+
+      <form onsubmit="handleAuth(event)" class="space-y-4">
+        ${isReset ? `
+          <div>
+            <label class="block text-xs font-bold mb-1 text-slate-600">رقم الموبايل المسجل</label>
+            <input name="phone" type="tel" required placeholder="01xxxxxxxxx" class="w-full p-3.5 rounded-2xl border border-slate-300 outline-none" dir="ltr" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1 text-slate-600">كلمة السر الجديدة</label>
+            <input name="new_password" type="password" required placeholder="6 أحرف على الأقل" class="w-full p-3.5 rounded-2xl border border-slate-300 outline-none" dir="ltr" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold mb-1 text-slate-600">تأكيد كلمة السر</label>
+            <input name="confirm_password" type="password" required placeholder="أعد كتابة كلمة السر" class="w-full p-3.5 rounded-2xl border border-slate-300 outline-none" dir="ltr" />
+          </div>
+          <button type="submit" class="w-full py-3.5 rounded-2xl bg-sky-600 text-white font-extrabold shadow-lg">تحديث كلمة السر 🔄</button>
+        ` : `
+          ${state.authMode === 'customer_signup' ? `
+            <div>
+              <label class="block text-xs font-bold mb-1 text-slate-600">الاسم بالكامل</label>
+              <input name="full_name" required placeholder="مثال: كريم محمود" class="w-full p-3.5 rounded-2xl border border-slate-300 outline-none" />
+            </div>
+          ` : ''}
+          ${isStaffLogin ? `
+            <div>
+              <label class="block text-xs font-bold mb-1 text-slate-600">البريد أو رقم الموبايل</label>
+              <input name="login_id" required placeholder="admin@padel.local" class="w-full p-3.5 rounded-2xl border border-slate-300 outline-none" dir="ltr" />
+            </div>
+          ` : `
+            <div>
+              <label class="block text-xs font-bold mb-1 text-slate-600">رقم الموبايل</label>
+              <input name="phone" type="tel" required placeholder="01xxxxxxxxx" class="w-full p-3.5 rounded-2xl border border-slate-300 outline-none" dir="ltr" />
+            </div>
+          `}
+          <div>
+            <label class="block text-xs font-bold mb-1 text-slate-600">كلمة السر</label>
+            <input name="password" type="password" required placeholder="••••••" class="w-full p-3.5 rounded-2xl border border-slate-300 outline-none" dir="ltr" />
+          </div>
+          ${!isStaffLogin && state.authMode === 'customer_login' ? `
+            <div class="text-left">
+              <button type="button" onclick="state.authMode='customer_reset';render()" class="text-xs font-bold text-sky-700 hover:underline">نسيت كلمة السر؟</button>
+            </div>
+          ` : ''}
+          <button type="submit" class="w-full py-3.5 rounded-2xl bg-gradient-to-l from-sky-600 to-blue-700 text-white font-extrabold shadow-lg">
+            ${state.authMode === 'customer_signup' ? 'إنشاء حساب والدخول' : 'دخول التطبيق'}
+          </button>
+        `}
+      </form>
+    </div>
+  `;
+}
+
+function renderCustomerBooking() {
+  const hours = [];
+  for (let h = Number(state.settings.opening_hour); h < Number(state.settings.closing_hour); h++) hours.push(h);
+  const { total, paidNow, remaining } = calcCustomerPayAmounts();
+  const freeSet = getFreeHoursMapForSelection();
+  const activeCourt = getActiveCourt();
+  const isCourt1 = Number(activeCourt.id) === 1;
+
+  return `
+    ${renderCourtSwitcher()}
+    <div class="p-4 space-y-4">
+      <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div>
+          <div class="text-[11px] text-slate-400 font-bold">تاريخ الحجز</div>
+          <input type="date" value="${state.selectedDate}" min="${getLocalTodayStr()}"
+            onchange="state.selectedDate=this.value;state.selectedHours=[];refreshDayData().then(render)"
+            class="font-extrabold text-slate-900 bg-transparent outline-none mt-0.5 text-sm" />
+        </div>
+        <div class="text-left text-xs space-y-0.5">
+          <div class="text-slate-500">الصباحي: <b class="text-slate-900">${getHourPrice(Number(state.settings.opening_hour))} ج</b></div>
+          <div class="text-sky-700 font-bold">الذروة (${fmtHour(state.settings.peak_from)}): <b>${getHourPrice(Number(state.settings.peak_from))} ج</b></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between items-center mb-2.5">
+          <span class="text-sm font-extrabold text-slate-800">مواعيد ${activeCourt.name}</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-full font-bold ${isCourt1 ? 'bg-sky-100 text-sky-800' : 'bg-lime-100 text-lime-900'}">اختر ساعة أو أكثر</span>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          ${hours.map(h => {
+            const busy = state.busySlots.find(b => b.start_hour === h);
+            const blocked = state.blockedSlots.find(b => b.start_hour === h);
+            const selected = state.selectedHours.includes(h);
+            const isFreeSlot = selected && freeSet.has(h);
+            const price = isFreeSlot ? 0 : getHourPrice(h);
+
+            if (blocked) {
+              return `<div class="p-2.5 rounded-2xl bg-slate-200/80 text-slate-400 text-center text-xs border border-slate-300">
+                <div class="font-bold">${fmtHour(h)}</div>
+                <div class="text-[10px] mt-0.5">${blocked.reason || 'مغلق'}</div>
+              </div>`;
+            }
+            if (busy) {
+              return `<div class="p-2.5 rounded-2xl ${busy.is_mine ? 'bg-sky-100 text-sky-900 border-sky-300' : 'bg-rose-50 text-rose-400 border-rose-200'} text-center text-xs border">
+                <div class="font-bold">${fmtHour(h)}</div>
+                <div class="text-[10px] mt-0.5 font-bold">${busy.is_mine ? 'حجزك ✅' : 'محجوز'}</div>
+              </div>`;
+            }
+            return `<button onclick="toggleHour(${h})"
+              class="slot-card p-2.5 rounded-2xl text-center border ${selected
+                ? (isCourt1 ? 'bg-sky-600 text-white border-sky-700 shadow-md' : 'bg-lime-500 text-slate-950 border-lime-600 shadow-md')
+                : 'bg-white text-slate-800 border-slate-200 hover:border-sky-400'}">
+              <div class="font-extrabold text-xs">${fmtHour(h)}</div>
+              <div class="text-[11px] mt-0.5 font-bold ${selected ? 'opacity-90' : 'text-slate-500'}">${isFreeSlot ? '0 ج 🎁' : `${price} ج`}</div>
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
+
+      ${state.selectedHours.length ? `
+        <div class="bg-[#0b132b] text-white p-4 rounded-3xl space-y-3 shadow-xl border border-sky-900/50">
+          <div class="flex justify-between items-center border-b border-slate-800 pb-2 text-xs">
+            <span class="text-sky-300 font-bold">${activeCourt.name}</span>
+            <span class="font-extrabold text-lime-400">${fmtRanges(state.selectedHours)}</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-xs font-extrabold">
+            <button type="button" onclick="state.payType='deposit';render()"
+              class="p-2.5 rounded-xl border text-center ${state.payType==='deposit' ? 'bg-sky-500 text-white border-sky-300' : 'bg-slate-900 text-slate-400 border-slate-800'}">
+              عربون (${state.settings.deposit_percent}%)
+            </button>
+            <button type="button" onclick="state.payType='full';render()"
+              class="p-2.5 rounded-xl border text-center ${state.payType==='full' ? 'bg-lime-400 text-slate-950 border-lime-200' : 'bg-slate-900 text-slate-400 border-slate-800'}">
+              كامل المبلغ (100%)
+            </button>
+          </div>
+
+          <div class="bg-slate-900/90 p-3 rounded-2xl text-xs space-y-1">
+            <div class="flex justify-between"><span>الإجمالي:</span><b>${total} ج</b></div>
+            <div class="flex justify-between text-lime-400"><span>المطلوب تحويله الآن:</span><b>${paidNow} ج</b></div>
+            <div class="flex justify-between text-sky-300"><span>المتبقي في الملعب:</span><b>${remaining} ج</b></div>
+          </div>
+
+          <div class="space-y-2 text-xs">
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="state.payMethod='فودافون كاش';render()"
+                class="p-2 rounded-xl border ${state.payMethod==='فودافون كاش' ? 'bg-rose-600 border-rose-400 text-white font-bold' : 'bg-slate-900 border-slate-800 text-slate-400'}">فودافون كاش</button>
+              <button type="button" onclick="state.payMethod='InstaPay';render()"
+                class="p-2 rounded-xl border ${state.payMethod==='InstaPay' ? 'bg-indigo-600 border-indigo-400 text-white font-bold' : 'bg-slate-900 border-slate-800 text-slate-400'}">InstaPay</button>
+            </div>
+            <div class="p-2.5 bg-slate-900 rounded-xl text-center text-sky-300 font-bold select-all" dir="ltr">
+              ${state.payMethod === 'فودافون كاش' ? state.settings.vf_cash : state.settings.instapay}
+            </div>
+            <input id="payRefInput" value="${state.payRef}" oninput="state.payRef=this.value"
+              placeholder="رقم المحفظة المحوّل منها أو مرجع التحويل"
+              class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white outline-none" />
+          </div>
+
+          <button onclick="confirmBooking()"
+            class="w-full py-3.5 rounded-2xl bg-gradient-to-l from-lime-400 to-emerald-400 text-slate-950 font-black text-sm shadow-lg">
+            تأكيد حجز ${activeCourt.name} 📲
+          </button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderMyBookings() {
+  const today = getLocalTodayStr();
+  return `
+    <div class="p-4 space-y-3">
+      <h2 class="font-extrabold text-base text-slate-900">حجوزاتي على الملاعب</h2>
+      ${!state.myBookings.length ? `<div class="text-center text-slate-400 py-10 text-sm">لا توجد حجوزات مسجلة حتى الآن</div>` : ''}
+      ${state.myBookings.map(b => {
+        const rem = b.price - b.paid;
+        const cName = getCourtNameById(b.court_id);
+        const nowHour = new Date().getHours();
+        const isUpcoming = b.booking_date > today || (b.booking_date === today && Number(b.start_hour) > nowHour);
+        const canCancel = b.status === 'confirmed' && isUpcoming;
+        return `
+          <div class="p-3.5 rounded-2xl border ${b.status==='cancelled' ? 'bg-slate-100 border-slate-200 opacity-60' : 'bg-white border-slate-200 shadow-sm'}">
+            <div class="flex justify-between items-center">
+              <div>
+                <span class="text-[10px] font-black px-2 py-0.5 rounded-full ${Number(b.court_id)===2 ? 'bg-lime-100 text-lime-900' : 'bg-sky-100 text-sky-900'}">${cName}</span>
+                <div class="font-extrabold text-sm mt-1">${b.booking_date} | ${fmtHour(b.start_hour)}</div>
+              </div>
+              <span class="text-xs px-2.5 py-1 rounded-full font-bold ${b.status==='confirmed' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}">
+                ${b.status === 'confirmed' ? 'مؤكد' : 'ملغي'}
+              </span>
+            </div>
+            <div class="text-xs text-slate-600 mt-2 flex justify-between">
+              <span>الإجمالي: <b>${b.price} ج</b> | المدفوع: <b class="text-emerald-700">${b.paid} ج</b></span>
+              <span class="${rem > 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}">${rem > 0 ? `متبقي: ${rem} ج` : 'خالص ✅'}</span>
+            </div>
+            ${canCancel ? `
+              <button type="button" onclick="cancelMyBooking('${b.id}')"
+                class="mt-2.5 px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-extrabold">
+                ❌ إلغاء الحجز
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderAdminSchedule() {
+  const hours = [];
+  for (let h = Number(state.settings.opening_hour); h < Number(state.settings.closing_hour); h++) hours.push(h);
+  const activeCourt = getActiveCourt();
+  const dayBookings = state.allBookings.filter(b => b.booking_date === state.selectedDate && b.status === 'confirmed' && Number(b.court_id) === Number(activeCourt.id));
+
+  return `
+    ${renderCourtSwitcher()}
+    <div class="p-4 space-y-3">
+      <div class="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex justify-between items-center">
+        <div>
+          <div class="text-[11px] text-slate-400 font-bold">جدول ${activeCourt.name}</div>
+          <input type="date" value="${state.selectedDate}"
+            onchange="state.selectedDate=this.value;refreshDayData().then(render)"
+            class="font-extrabold text-slate-900 bg-transparent outline-none mt-0.5 text-sm" />
+        </div>
+        <div class="text-left text-xs">
+          <div>محجوز: <b>${dayBookings.length} ساعة</b></div>
+          <div class="text-emerald-700 font-bold">محصّل: <b>${dayBookings.reduce((s,b)=>s+b.paid,0)} ج</b></div>
+        </div>
+      </div>
+
+      <div class="space-y-2">
+        ${hours.map(h => {
+          const b = dayBookings.find(x => x.start_hour === h);
+          const blk = state.blockedSlots.find(x => x.start_hour === h);
+
+          if (b) {
+            const rem = b.price - b.paid;
+            return `
+              <div class="p-3 rounded-2xl border border-sky-200 bg-sky-50/70 flex justify-between items-center">
+                <div>
+                  <div class="font-extrabold text-sm text-slate-900">${fmtHour(h)} — ${b.customer_name}</div>
+                  <div class="text-xs text-slate-600">${b.customer_phone || 'بدون رقم'} • ${b.payment_info}</div>
+                  <span class="inline-block mt-1 px-2 py-0.5 rounded-lg text-[11px] font-bold ${rem > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-200 text-emerald-900'}">
+                    ${rem > 0 ? `متبقي ${rem} ج` : '✅ خالص'}
+                  </span>
+                </div>
+                <div class="flex flex-col gap-1.5 text-xs font-bold">
+                  ${rem > 0 ? `<button onclick='staffCollectRemaining(${JSON.stringify(b)})' class="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white">✅ تحصيل</button>` : ''}
+                  <button onclick="staffCancelBooking(${b.id})" class="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-700">إلغاء</button>
+                </div>
+              </div>
+            `;
+          }
+          if (blk) {
+            return `
+              <div class="p-3 rounded-2xl border border-slate-300 bg-slate-100 flex justify-between items-center">
+                <div><span class="font-bold text-sm text-slate-600">${fmtHour(h)}</span> <span class="text-xs text-rose-600 font-bold">🔒 ${blk.reason}</span></div>
+                <button onclick='toggleBlockHour(${h}, ${JSON.stringify(blk)})' class="text-xs px-3 py-1.5 rounded-xl bg-slate-800 text-white font-bold">فك الحظر</button>
+              </div>
+            `;
+          }
+          return `
+            <div class="p-3 rounded-2xl border border-slate-200 bg-white flex justify-between items-center">
+              <div>
+                <span class="font-extrabold text-sm text-slate-800">${fmtHour(h)}</span>
+                <span class="text-xs text-slate-400 mr-2">${getRawHourPrice(h)} ج</span>
+              </div>
+              <div class="flex gap-1.5 text-xs font-bold">
+                <button onclick="openStaffBookingModal(${h})" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white">+ حجز</button>
+                <button onclick="toggleBlockHour(${h}, null)" class="px-2.5 py-1.5 rounded-xl bg-slate-200 text-slate-700">إغلاق</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+    ${renderStaffBookingModal()}
+  `;
+}
+
+function renderStaffBookingModal() {
+  if (state.staffAddHour === null || state.staffAddHour === undefined) return '';
+  const h = state.staffAddHour;
+  const activeCourt = getActiveCourt();
+  const registeredCustomers = state.allProfiles.filter(p => p.active !== false);
+  const selCust = registeredCustomers.find(p => p.id === state.staffSelectedCustomerId) || registeredCustomers[0] || null;
+  const activeCust = state.staffAddMode === 'registered' ? selCust : { full_name: state.staffCustomerName, phone: state.staffCustomerPhone };
+  const computedPrice = calcStaffHourPrice(h, activeCust);
+
+  return `
+    <div class="fixed inset-0 bg-slate-950/75 z-40 flex items-end sm:items-center justify-center p-3">
+      <div class="bg-white w-full max-w-md rounded-3xl p-4 space-y-3 shadow-2xl">
+        <div class="flex justify-between items-center border-b pb-2">
+          <div>
+            <div class="font-extrabold text-sm text-slate-900">إضافة حجز (${activeCourt.name}) — ${fmtHour(h)}</div>
+            <div class="text-[11px] text-slate-500">التاريخ: ${state.selectedDate}</div>
+          </div>
+          <button type="button" onclick="closeStaffBookingModal()" class="px-2.5 py-1 rounded-xl bg-slate-100 text-xs font-bold">✕</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+          <button type="button" onclick="state.staffAddMode='registered';render()" class="py-2 rounded-lg ${state.staffAddMode==='registered'?'bg-[#0b132b] text-white':'text-slate-600'}">👤 عميل مسجل</button>
+          <button type="button" onclick="state.staffAddMode='manual';render()" class="py-2 rounded-lg ${state.staffAddMode==='manual'?'bg-[#0b132b] text-white':'text-slate-600'}">✍️ حجز يدوي</button>
+        </div>
+
+        <form onsubmit="submitStaffManualOrRegisteredBooking(event)" class="space-y-3 text-xs">
+          ${state.staffAddMode === 'registered' ? `
+            <select onchange="state.staffSelectedCustomerId=this.value; const c=state.allProfiles.find(p=>p.id===this.value); state.staffPaidInput=String(calcStaffHourPrice(${h}, c)); render()"
+              class="w-full p-2.5 rounded-xl border border-slate-300 bg-slate-50 font-bold">
+              ${registeredCustomers.map(p => `<option value="${p.id}" ${selCust && selCust.id===p.id?'selected':''}>${p.full_name} (${p.phone || '-'})</option>`).join('')}
+            </select>
+          ` : `
+            <input value="${state.staffCustomerName}" oninput="state.staffCustomerName=this.value" required placeholder="اسم العميل" class="w-full p-2.5 rounded-xl border border-slate-300" />
+            <input value="${state.staffCustomerPhone}" oninput="state.staffCustomerPhone=this.value" placeholder="رقم الموبايل" dir="ltr" class="w-full p-2.5 rounded-xl border border-slate-300" />
+          `}
+          <div class="grid grid-cols-2 gap-2">
+            <div class="p-2.5 rounded-xl bg-[#0b132b] text-white">
+              <div class="text-[10px] text-sky-300">السعر</div>
+              <div class="font-extrabold text-sm text-lime-400">${computedPrice} ج</div>
+            </div>
+            <div>
+              <label class="font-bold block mb-1">المدفوع الآن (ج)</label>
+              <input type="number" min="0" value="${state.staffPaidInput}" oninput="state.staffPaidInput=this.value" class="w-full p-2.5 rounded-xl border border-slate-300 font-bold" />
+            </div>
+          </div>
+          <button type="submit" class="w-full py-3 rounded-2xl bg-sky-600 text-white font-extrabold text-sm">تأكيد الحجز ✅</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function renderAdminUsers() {
+  if (!isAdmin()) return `<div class="p-6 text-center text-slate-500">متاح للأدمن فقط.</div>`;
+  return `
+    <div class="p-4 space-y-3">
+      <div class="flex justify-between items-center gap-2">
+        <div>
+          <h2 class="font-extrabold text-base text-slate-900">الأعضاء والموظفين (${state.allProfiles.length})</h2>
+          <p class="text-[11px] text-slate-500">إضافة أعضاء جدد أو تعديل الصلاحيات وكلمات السر.</p>
+        </div>
+        <button type="button" onclick="state.showAdminAddMemberForm=!state.showAdminAddMemberForm;render()"
+          class="px-3 py-2 rounded-xl bg-sky-600 text-white font-extrabold text-xs shrink-0 shadow">
+          ${state.showAdminAddMemberForm ? 'إغلاق ✕' : '+ إضافة عضو'}
+        </button>
+      </div>
+
+      ${state.showAdminAddMemberForm ? `
+        <form onsubmit="adminCreateMember(event)" class="p-3.5 rounded-2xl border border-sky-300 bg-sky-50/70 space-y-2.5 text-xs">
+          <div class="font-extrabold text-sm text-sky-950">تسجيل عضو جديد</div>
+          <input value="${state.newMemberName}" oninput="state.newMemberName=this.value" required placeholder="الاسم بالكامل" class="w-full p-2.5 rounded-xl border bg-white" />
+          <input type="tel" value="${state.newMemberPhone}" oninput="state.newMemberPhone=this.value" required placeholder="رقم الموبايل (01xxxxxxxxx)" dir="ltr" class="w-full p-2.5 rounded-xl border bg-white" />
+          <input type="password" value="${state.newMemberPassword}" oninput="state.newMemberPassword=this.value" required placeholder="كلمة السر (6 أحرف على الأقل)" dir="ltr" class="w-full p-2.5 rounded-xl border bg-white" />
+          <div class="grid grid-cols-2 gap-2">
+            <select onchange="state.newMemberRole=this.value" class="p-2.5 rounded-xl border bg-white font-bold">
+              <option value="customer" ${state.newMemberRole==='customer'?'selected':''}>عميل</option>
+              <option value="manager" ${state.newMemberRole==='manager'?'selected':''}>مشرف</option>
+              <option value="admin" ${state.newMemberRole==='admin'?'selected':''}>أدمن</option>
+            </select>
+            <select onchange="state.newMemberActive=(this.value==='true')" class="p-2.5 rounded-xl border bg-white font-bold">
+              <option value="true" ${state.newMemberActive?'selected':''}>نشط</option>
+              <option value="false" ${!state.newMemberActive?'selected':''}>موقوف</option>
+            </select>
+          </div>
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-[#0b132b] text-lime-400 font-extrabold">حفظ وإضافة العضو ✅</button>
+        </form>
+      ` : ''}
+
+      ${state.allProfiles.map(p => {
+        const safeProf = encodeURIComponent(JSON.stringify({ id: p.id, full_name: p.full_name, phone: p.phone, role: p.role, active: p.active }));
+        return `
+          <div class="p-3 rounded-2xl border border-slate-200 bg-white space-y-2 text-xs">
+            <div class="flex justify-between items-center">
+              <div>
+                <div class="font-bold text-sm text-slate-900">${p.full_name}</div>
+                <div class="text-slate-500">${p.phone || 'إدارة'}</div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <select onchange="updateUserRole('${p.id}', this.value)" class="p-1.5 border rounded-lg font-bold bg-slate-50">
+                  <option value="customer" ${p.role==='customer'?'selected':''}>عميل</option>
+                  <option value="manager" ${p.role==='manager'?'selected':''}>مشرف</option>
+                  <option value="admin" ${p.role==='admin'?'selected':''}>أدمن</option>
+                </select>
+                <button onclick="toggleUserActive('${p.id}', ${p.active})" class="px-2 py-1.5 rounded-lg font-bold ${p.active?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700'}">
+                  ${p.active ? 'نشط' : 'موقوف'}
+                </button>
+              </div>
+            </div>
+            <div class="flex gap-2 pt-2 border-t border-slate-100 font-bold">
+              <button onclick='adminEditUserName(JSON.parse(decodeURIComponent("${safeProf}")))' class="flex-1 py-1.5 rounded-lg bg-slate-100 text-slate-800">✏️ الاسم</button>
+              <button onclick='adminResetUserPassword(JSON.parse(decodeURIComponent("${safeProf}")))' class="flex-1 py-1.5 rounded-lg bg-amber-100 text-amber-900">🔑 الباسورد</button>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderAdminSettings() {
+  if (!isAdmin()) return `<div class="p-6 text-center text-slate-500">متاح للأدمن فقط.</div>`;
+  const s = state.settings;
+  return `
+    <form onsubmit="saveSettings(event)" class="p-4 space-y-3 text-xs">
+      <h2 class="font-extrabold text-base text-slate-900">إعدادات الملاعب والأسعار والواتساب</h2>
+      <div>
+        <label class="font-bold block mb-1">اسم الأكاديمية / النادي</label>
+        <input name="venue_name" value="${s.venue_name}" class="w-full p-2.5 border rounded-xl bg-white" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="font-bold block mb-1 text-sky-700">اسم الملعب الأول</label>
+          <input name="court1_name" value="${state.courts[0]?.name || s.court1_name}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+        <div>
+          <label class="font-bold block mb-1 text-lime-700">اسم الملعب الثاني</label>
+          <input name="court2_name" value="${state.courts[1]?.name || s.court2_name}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="font-bold block mb-1">سعر الساعة العادية (ج)</label>
+          <input name="normal_price" type="number" value="${s.normal_price}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+        <div>
+          <label class="font-bold block mb-1">سعر ساعة الذروة (ج)</label>
+          <input name="peak_price" type="number" value="${s.peak_price}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="font-bold block mb-1">بداية الذروة (0-23)</label>
+          <input name="peak_from" type="number" value="${s.peak_from}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+        <div>
+          <label class="font-bold block mb-1">نسبة العربون (%)</label>
+          <input name="deposit_percent" type="number" value="${s.deposit_percent}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="font-bold block mb-1">ساعة الفتح (0-23)</label>
+          <input name="opening_hour" type="number" value="${s.opening_hour}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+        <div>
+          <label class="font-bold block mb-1">ساعة الإغلاق (1-24)</label>
+          <input name="closing_hour" type="number" value="${s.closing_hour}" class="w-full p-2.5 border rounded-xl bg-white" />
+        </div>
+      </div>
+
+      <div class="p-3 rounded-2xl border border-slate-200 bg-white space-y-2.5">
+        <div class="flex justify-between items-center">
+          <label class="font-extrabold text-slate-800">أرقام واتساب استقبال الحجوزات (غير محدود)</label>
+          <span class="text-[11px] text-slate-500">المفعّل: <b class="text-emerald-700">${(state.whatsappNumbers || []).filter(w => w.active !== false && w.phone).length}</b></span>
+        </div>
+        <div class="flex gap-1.5">
+          <input id="newWaNumberInput" type="tel" value="${state.newWhatsappInput || ''}" oninput="state.newWhatsappInput=this.value"
+            placeholder="2010xxxxxxxx" class="flex-1 p-2.5 border border-slate-300 rounded-xl outline-none" dir="ltr" />
+          <button type="button" onclick="addWhatsappNumberRow()" class="px-3.5 py-2.5 rounded-xl bg-sky-600 text-white font-extrabold shrink-0">+ إضافة (Add)</button>
+        </div>
+        <div class="space-y-2">
+          ${(state.whatsappNumbers || []).map(w => {
+            const isActive = w.active !== false;
+            return `
+              <div class="p-2.5 rounded-xl border ${isActive ? 'bg-emerald-50 border-emerald-400' : 'bg-rose-50 border-rose-400'} space-y-2">
+                <div class="flex justify-between items-center">
+                  <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-lg ${isActive ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}">
+                    ${isActive ? '🟢 مفعّل' : '🔴 موقوف (قابل للتعديل)'}
+                  </span>
+                  <div class="flex gap-1.5">
+                    <button type="button" onclick="toggleWhatsappNumberActive('${w.id}')" class="px-2.5 py-1 rounded-lg font-extrabold text-[11px] ${isActive ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'}">
+                      ${isActive ? 'إيقاف للتعديل' : 'تفعيل'}
+                    </button>
+                    <button type="button" onclick="removeWhatsappNumberRow('${w.id}')" class="px-2 py-1 rounded-lg bg-slate-200 font-bold text-[11px]">✕</button>
+                  </div>
+                </div>
+                <div class="flex gap-1.5">
+                  <input type="tel" value="${w.phone || ''}" ${isActive ? 'readonly disabled' : ''} oninput="updateWhatsappNumberValue('${w.id}', this.value)"
+                    class="flex-1 p-2 rounded-xl border font-bold ${isActive ? 'bg-emerald-100/80 border-emerald-300' : 'bg-white border-rose-300'}" dir="ltr" />
+                  ${!isActive ? `<button type="button" onclick="clearWhatsappNumberValue('${w.id}')" class="px-2.5 py-2 rounded-xl bg-rose-100 text-rose-800 font-bold text-[11px]">مسح</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <input type="hidden" name="whatsapp" value="${s.whatsapp || ''}" />
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="font-bold block mb-1">فودافون كاش</label>
+          <input name="vf_cash" value="${s.vf_cash}" class="w-full p-2.5 border rounded-xl bg-white" dir="ltr" />
+        </div>
+        <div>
+          <label class="font-bold block mb-1">InstaPay</label>
+          <input name="instapay" value="${s.instapay}" class="w-full p-2.5 border rounded-xl bg-white" dir="ltr" />
+        </div>
+      </div>
+      <button type="submit" class="w-full py-3 rounded-2xl bg-[#0b132b] text-lime-400 font-extrabold text-sm shadow">حفظ الإعدادات 💾</button>
+    </form>
+  `;
+}
+
+function renderAdminReports() {
+  const filtered = getFilteredBookingsForReport();
+  const totalRevenue = filtered.reduce((s, b) => s + Number(b.price || 0), 0);
+  const totalCollected = filtered.reduce((s, b) => s + Number(b.paid || 0), 0);
+  const totalPending = totalRevenue - totalCollected;
+  const customers = buildCustomerAnalytics(filtered);
+  const topCustomer = customers[0] || null;
+  const selectedCustomer = customers.find(c => c.key === state.vipTargetKey) || topCustomer || null;
+
+  return `
+    <div class="p-4 space-y-4">
+      <div class="flex flex-wrap justify-between items-center gap-2">
+        <h2 class="font-extrabold text-base text-slate-900">التقارير والعملاء VIP</h2>
+        <div class="flex gap-1 bg-slate-200 p-1 rounded-xl text-[11px] font-bold">
+          <button onclick="state.reportCourtFilter='all';render()" class="px-2 py-1 rounded-lg ${state.reportCourtFilter==='all'?'bg-[#0b132b] text-white':'text-slate-600'}">الكل</button>
+          <button onclick="state.reportCourtFilter='1';render()" class="px-2 py-1 rounded-lg ${state.reportCourtFilter==='1'?'bg-sky-600 text-white':'text-slate-600'}">ملعب 1</button>
+          <button onclick="state.reportCourtFilter='2';render()" class="px-2 py-1 rounded-lg ${state.reportCourtFilter==='2'?'bg-lime-500 text-slate-950':'text-slate-600'}">ملعب 2</button>
+        </div>
+      </div>
+
+      <div class="flex gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-bold justify-center">
+        <button onclick="state.reportFilter='all';render()" class="flex-1 py-1.5 rounded-lg ${state.reportFilter==='all'?'bg-slate-900 text-white':'text-slate-600'}">كل الفترات</button>
+        <button onclick="state.reportFilter='month';render()" class="flex-1 py-1.5 rounded-lg ${state.reportFilter==='month'?'bg-slate-900 text-white':'text-slate-600'}">هذا الشهر</button>
+        <button onclick="state.reportFilter='today';render()" class="flex-1 py-1.5 rounded-lg ${state.reportFilter==='today'?'bg-slate-900 text-white':'text-slate-600'}">اليوم</button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="p-3 rounded-2xl bg-[#0b132b] text-white">
+          <div class="text-[11px] text-sky-300">الإجمالي</div>
+          <div class="font-extrabold text-base mt-1">${totalRevenue} ج</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-sky-600 text-white">
+          <div class="text-[11px] text-sky-100">المحصّل</div>
+          <div class="font-extrabold text-base mt-1">${totalCollected} ج</div>
+        </div>
+        <div class="p-3 rounded-2xl bg-lime-400 text-slate-950">
+          <div class="text-[11px] font-bold">المتبقي</div>
+          <div class="font-extrabold text-base mt-1">${totalPending} ج</div>
+        </div>
+      </div>
+
+      ${customers.length ? `
+        <div class="bg-[#0b132b] text-white rounded-3xl p-4 space-y-3 shadow">
+          <div class="font-extrabold text-sm text-lime-400">⭐ خصومات وساعات مهداة للعملاء المميزين</div>
+          <select onchange="selectCustomerForVip(this.value)" class="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold">
+            ${customers.map(c => `<option value="${c.key}" ${selectedCustomer && selectedCustomer.key===c.key?'selected':''}>${c.name} (${c.hoursCount} ساعة — ${c.phone})</option>`).join('')}
+          </select>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <select onchange="state.vipDiscountPercent=Number(this.value);render()" class="p-2.5 rounded-xl bg-slate-900 border border-slate-700 font-bold">
+              ${[0, 5, 10, 15, 20, 25, 30, 50].map(pct => `<option value="${pct}" ${Number(state.vipDiscountPercent)===pct?'selected':''}>خصم ${pct}%</option>`).join('')}
+            </select>
+            <select onchange="state.vipGiftHours=Number(this.value);render()" class="p-2.5 rounded-xl bg-slate-900 border border-slate-700 font-bold">
+              ${[0, 1, 2, 3, 4, 5].map(hrs => `<option value="${hrs}" ${Number(state.vipGiftHours)===hrs?'selected':''}>${hrs===0?'بدون ساعات هدية':`+${hrs} ساعة هدية`}</option>`).join('')}
+            </select>
+          </div>
+          <button type="button" onclick='applyVipPerks(${JSON.stringify(selectedCustomer)})' class="w-full py-3 rounded-2xl bg-lime-400 text-slate-950 font-black text-xs">
+            تطبيق المكافأة الآن ✅
+          </button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderInAppBanner() {
+  if (!state.inAppBanner) return '';
+  const b = state.inAppBanner;
+  return `
+    <div class="mx-3 mt-3 p-3 rounded-2xl bg-sky-600 text-white shadow-lg flex justify-between items-start gap-2 z-30">
+      <div class="text-xs">
+        <div class="font-extrabold">${b.title}</div>
+        <div class="text-[11px] opacity-90 mt-0.5">${b.message}</div>
+      </div>
+      <button type="button" onclick="dismissInAppBanner()" class="text-xs font-extrabold px-2 py-0.5 rounded-lg bg-black/20">✕</button>
+    </div>
+  `;
+}
+
+function render() {
+  syncAppIdentity();
+  const root = document.getElementById('app');
+  if (!state.user || !state.profile) {
+    root.innerHTML = renderAuth();
+    return;
+  }
+
+  let content = '';
+  if (state.activeTab === 'book') content = renderCustomerBooking();
+  else if (state.activeTab === 'my') content = renderMyBookings();
+  else if (state.activeTab === 'admin_sched') content = renderAdminSchedule();
+  else if (state.activeTab === 'admin_settings') content = renderAdminSettings();
+  else if (state.activeTab === 'admin_users') content = renderAdminUsers();
+  else if (state.activeTab === 'admin_reports') content = renderAdminReports();
+
+  root.innerHTML = `
+    <div class="bg-[#0b132b] text-white px-4 py-3 flex justify-between items-center sticky top-0 z-20 border-b border-slate-800/80">
+      <button type="button" onclick="returnToAppHome()" class="flex items-center gap-2.5 text-right">
+        <img src="${getBrandIconUrl()}" alt="${getCourtBrandName()}" class="w-9 h-9 rounded-xl border border-sky-400/40" />
+        <div>
+          <div class="font-black text-sm text-sky-400 leading-tight">${getCourtBrandName()}</div>
+          <div class="text-[11px] text-slate-300">أهلاً، ${state.profile.full_name}</div>
+        </div>
+      </button>
+      <button onclick="logout()" class="text-xs px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-rose-300 font-bold">خروج</button>
+    </div>
+
+    ${renderInAppBanner()}
+    <div class="flex-1 overflow-y-auto">${content}</div>
+
+    <div class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white/95 backdrop-blur border-t border-slate-200 flex justify-around py-2 text-xs font-extrabold z-20 shadow-lg">
+      ${!isStaff() ? `
+        <button onclick="state.activeTab='book';render()" class="flex-1 py-1.5 ${state.activeTab==='book'?'text-sky-600':'text-slate-400'}">🏟️ الملاعب</button>
+        <button onclick="state.activeTab='my';refreshDayData().then(render)" class="flex-1 py-1.5 ${state.activeTab==='my'?'text-sky-600':'text-slate-400'}">📋 حجوزاتي</button>
+      ` : `
+        <button onclick="state.activeTab='admin_sched';refreshDayData().then(render)" class="flex-1 py-1.5 ${state.activeTab==='admin_sched'?'text-sky-600':'text-slate-400'}">📅 الجدول</button>
+        <button onclick="state.activeTab='admin_reports';render()" class="flex-1 py-1.5 ${state.activeTab==='admin_reports'?'text-sky-600':'text-slate-400'}">📊 التقارير</button>
+        ${isAdmin() ? `
+          <button onclick="state.activeTab='admin_users';refreshDayData().then(render)" class="flex-1 py-1.5 ${state.activeTab==='admin_users'?'text-sky-600':'text-slate-400'}">👥 الأعضاء</button>
+          <button onclick="state.activeTab='admin_settings';render()" class="flex-1 py-1.5 ${state.activeTab==='admin_settings'?'text-sky-600':'text-slate-400'}">⚙️ الإعدادات</button>
+        ` : ''}
+      `}
+    </div>
+  `;
+}
+
+initApp();
+</script>
+</body>
+</html>
