@@ -884,10 +884,36 @@ async function handleAuth(e) {
       render();
     } else if (state.authMode === 'staff_login') {
       const loginId = String(fd.get('login_id') || '').trim();
-      const email = loginId.includes('@') ? loginId : phoneToEmail(loginId);
-      const { data, error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-      state.user = data.user;
+      const candidates = [];
+      if (loginId.includes('@')) {
+        candidates.push(loginId.toLowerCase());
+      } else {
+        const digits = normalizePhone(loginId);
+        if (digits) candidates.push(`${digits}@padel.local`);
+        if (digits.startsWith('01') && digits.length === 11) {
+          candidates.push(`20${digits}@padel.local`);
+        } else if (digits.startsWith('201') && digits.length === 12) {
+          candidates.push(`${digits.slice(2)}@padel.local`);
+        }
+      }
+
+      let signedInUser = null;
+      let lastAuthErr = null;
+      for (const em of Array.from(new Set(candidates))) {
+        const { data, error } = await sb.auth.signInWithPassword({ email: em, password });
+        if (!error && data?.user) {
+          signedInUser = data.user;
+          lastAuthErr = null;
+          break;
+        }
+        lastAuthErr = error;
+      }
+
+      if (!signedInUser) {
+        throw new Error((lastAuthErr?.message || 'Invalid login credentials') + ' — تأكد أن الحساب تم إنشاؤه فعلياً في Auth وأن كلمة السر مطابقة.');
+      }
+
+      state.user = signedInUser;
       await loadProfileAndData();
       if (!isStaff()) {
         await sb.auth.signOut();
