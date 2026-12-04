@@ -726,7 +726,7 @@ function renderLegalModal() {
   `;
 }
 
-function initApp() {
+async function initApp() {
   try {
     loadLocalData();
     const today = getLocalTodayStr();
@@ -744,12 +744,19 @@ function initApp() {
 
     const sessionResult = await Promise.race([
       sb.auth.getSession(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('انتهت مهلة الاتصال بقاعدة البيانات')), 8000))
+      new Promise((resolve) => setTimeout(() => resolve({ data: { session: null } }), 3500))
     ]);
     const session = sessionResult?.data?.session;
     if (session?.user) {
       state.user = session.user;
-      await loadProfileAndData();
+      try {
+        await Promise.race([
+          loadProfileAndData(),
+          new Promise((resolve) => setTimeout(resolve, 4000))
+        ]);
+      } catch (profileErr) {
+        console.warn('Profile load fallback:', profileErr);
+      }
     }
   } catch (err) {
     console.error('Init error:', err);
@@ -2364,7 +2371,10 @@ function render() {
   `;
 }
 
-initApp();
+Promise.resolve(initApp()).catch((e) => {
+  console.error('Fatal init fallback:', e);
+  try { render(); } catch (_) {}
+});
 </script>
 </body>
 </html>
