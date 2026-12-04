@@ -269,7 +269,9 @@ function getHourPrice(h) {
   if (state.profile && !isStaff()) {
     const perk = getCurrentCustomerPerk();
     const disc = Number(perk.discount_percent || 0);
-    if (disc > 0) return Math.max(0, Math.round(base * (1 - disc / 100)));
+    if (disc > 0 && perk.discount_scope === 'next' && isDiscountApplicableNowForCustomer(perk)) {
+      return Math.max(0, Math.round(base * (1 - disc / 100)));
+    }
   }
   return base;
 }
@@ -328,7 +330,7 @@ function isDiscountApplicableNowForCustomer(perk) {
   if (perk.discount_scope === 'next') {
     return Number(perk.voucher_cards || 0) > 0;
   }
-  return true;
+  return false;
 }
 
 function consumePerksAfterBooking(usedGiftCount, hasDisc) {
@@ -1265,7 +1267,110 @@ function selectCustomerForVip(key) {
   state.vipDiscountPercent = Number(perk.discount_percent || 0);
   state.vipDiscountScope = perk.discount_scope === 'next' ? 'next' : 'current';
   state.vipGiftHours = 0;
+  const cust = buildCustomerAnalytics(getFilteredBookingsForReport()).find(c => c.key === key);
+  const exList = cust ? getCustomerExistingBookings(cust) : [];
+  state.vipTargetBookingId = exList[0] ? String(exList[0].id) : '';
   render();
+}
+
+function getCustomerExistingBookings(customerObj) {
+  if (!customerObj) return [];
+  const todayStr = getLocalTodayStr();
+  const cPhone = normalizePhone(customerObj.phone);
+  const cName = String(customerObj.name || '').trim();
+  const cUid = customerObj.customer_id ? String(customerObj.customer_id) : '';
+
+  return state.allBookings.filter(b => {
+    if (b.status !== 'confirmed' || String(b.booking_date || '') < todayStr) return false;
+    const bPhone = normalizePhone(b.customer_phone);
+    const bName = String(b.customer_name || '').trim();
+    const bUid = b.customer_id ? String(b.customer_id) : '';
+    if (cPhone && bPhone && cPhone === bPhone) return true;
+    if (cUid && bUid && cUid === bUid) return true;
+    if (!cPhone && !cUid && cName && bName === cName) return true;
+    return false;
+  });
+}
+
+
+async function cancelVipDiscountPerk(customerObj) {
+  if (!customerObj || !customerObj.key) return alert('اختر عميلاً أولاً');
+  const scope = state.vipDiscountScope === 'next' ? 'next' : 'current';
+  const current = getCustomerPerk(customerObj.key);
+
+  if (scope === 'current') {
+    const existingList = getCustomerExistingBookings(customerObj);
+    const selId = state.vipTargetBookingId || (existingList[0] ? String(existingList[0].id) : '');
+    const chosenBooking = existingList.find(b => String(b.id) === String(selId)) || null;
+
+    let revertedInfo = '';
+    if (chosenBooking) {
+      const infoStr = String(chosenBooking.payment_info || '');
+      const discMatch = infoStr.match(/\| خصم فوري (\d+)%/);
+      const pct = discMatch ? Number(discMatch[1]) : 0;
+      const cleanInfo = infoStr.replace(/\s*\| خصم فوري \d+%/g, '');
+      let restoredPrice = Number(chosenBooking.price || 0);
+      if (pct > 0 && pct < 100) {
+        restoredPrice = Math.round(restoredPrice / (1 - pct / 100));
+      } else {
+        restoredPrice = getRawHourPrice(Number(chosenBooking.start_hour || 0));
+      }
+      const { error } = await sb.from('bookings').update({ price: restoredPrice, payment_info: cleanInfo }).eq('id', chosenBooking.id);
+      if (error) return alert('خطأ أثناء إلغاء الخصم عن الحجز: ' + error.message);
+      await refreshDayData();
+      revertedInfo = ` وإرجاع سعر حجز ${chosenBooking.booking_date} (${fmtHour(chosenBooking.start_hour)}) إلى ${restoredPrice} ج`;
+    }
+
+    state.vipPerks[customerObj.key] = {
+      ...current,
+      discount_percent: 0,
+      discount_scope: 'current'
+    };
+    state.vipDiscountPercent = 0;
+    saveLocalPerks();
+    showInAppBanner('تم إلغاء الخصم الحالي ❌', `تم إلغاء الخصم للعميل ${customerObj.name}${revertedInfo}.`, 'cancel');
+    return;
+  }
+
+  // scope === 'next'
+  state.vipPerks[customerObj.key] = {
+    ...current,
+    discount_percent: 0,
+    voucher_cards: 0,
+    discount_scope: 'next'
+  };
+  state.vipDiscountPercent = 0;
+  saveLocalPerks();
+  showInAppBanner('تم إلغاء خصم الحجز القادم ❌', `تم إلغاء بطاقة خصم الحجز القادم للعميل ${customerObj.name}.`, 'cancel');
+}
+
+async function cancelVipGiftHoursPerk(customerObj) {
+  if (!customerObj || !customerObj.key) return alert('اختر عميلاً أولاً');
+  const scope = state.vipDiscountScope === 'next' ? 'next' : 'current';
+  const current = getCustomerPerk(customerObj.key);
+  const currentGift = Number(current.gift_hours || 0);
+
+  if (scope === 'current') {
+    const existingList = getCustomerExistingBookings(customerObj);
+    const selId = state.vipTargetBookingId || (existingList[0] ? String(existingList[0].id) : '');
+    const chosenBooking = existingList.find(b => String(b.id) === String(selId)) || null;
+    if (chosenBooking && Number(chosenBooking.price || 0) === 0) {
+      const rawPrice = getRawHourPrice(Number(chosenBooking.start_hour || 0));
+      const cleanInfo = String(chosenBooking.payment_info || '').replace(/\s*\|?\s*ساعة هدية مجانية 🎁/g, '');
+      const { error } = await sb.from('bookings').update({ price: rawPrice, payment_info: cleanInfo }).eq('id', chosenBooking.id);
+      if (error) return alert('خطأ أثناء إرجاع سعر الساعة: ' + error.message);
+      await refreshDayData();
+    }
+  }
+
+  state.vipPerks[customerObj.key] = {
+    ...current,
+    gift_hours: 0
+  };
+  state.vipGiftHours = 0;
+  saveLocalPerks();
+  const modeLabel = scope === 'next' ? 'للحجز القادم' : 'للحجز الحالي';
+  showInAppBanner('تم إلغاء الساعات المهداة ❌', `تم إلغاء الساعات المهداة (${currentGift} س) ${modeLabel} للعميل ${customerObj.name}.`, 'cancel');
 }
 
 async function applyVipPerks(customerObj) {
@@ -1276,8 +1381,28 @@ async function applyVipPerks(customerObj) {
   const current = getCustomerPerk(customerObj.key);
   const nextCards = scope === 'next' && disc > 0 ? Math.max(1, Number(current.voucher_cards || 0) + 1) : 0;
 
+  let adjustedLabel = '';
+  if (scope === 'current' && disc > 0) {
+    const existingList = getCustomerExistingBookings(customerObj);
+    if (!existingList.length) {
+      return alert('لا يوجد حجز قائم لهذا العميل لتطبيق الخصم عليه.');
+    }
+    const selId = state.vipTargetBookingId || String(existingList[0].id);
+    const chosenBooking = existingList.find(b => String(b.id) === String(selId)) || existingList[0];
+    const origPrice = Number(chosenBooking.price || 0);
+    const newPrice = Math.max(0, Math.round(origPrice * (1 - disc / 100)));
+    const cleanInfo = String(chosenBooking.payment_info || '').replace(/\s*\[ORD:[^\]]+\]/g, '').replace(/\s*\| خصم فوري \d+%/g, '');
+    const ordMatch = String(chosenBooking.payment_info || '').match(/\[ORD:([^\]]+)\]/);
+    const ordSuffix = ordMatch ? ` [ORD:${ordMatch[1]}]` : '';
+    const newInfo = `${cleanInfo} | خصم فوري ${disc}%${ordSuffix}`;
+    const { error } = await sb.from('bookings').update({ price: newPrice, payment_info: newInfo }).eq('id', chosenBooking.id);
+    if (error) return alert('خطأ في تطبيق الخصم على الحجز: ' + error.message);
+    await refreshDayData();
+    adjustedLabel = `على حجز ${chosenBooking.booking_date} (${fmtHour(chosenBooking.start_hour)}) من ${origPrice} ج إلى ${newPrice} ج`;
+  }
+
   const updated = {
-    discount_percent: disc,
+    discount_percent: scope === 'next' ? disc : 0,
     discount_scope: scope,
     voucher_cards: nextCards,
     gift_hours: Number(current.gift_hours || 0) + gift,
@@ -1287,38 +1412,11 @@ async function applyVipPerks(customerObj) {
   state.vipPerks[customerObj.key] = updated;
   saveLocalPerks();
 
-  // إذا اختار الأدمن خصماً فورياً على الحجز الحالي وتم تطبيقه على حجوزات العميل اليوم وما بعدها
-  let adjustedCount = 0;
-  if (scope === 'current' && disc > 0) {
-    const todayStr = getLocalTodayStr();
-    const targetBookings = state.allBookings.filter(b => {
-      if (b.status !== 'confirmed' || String(b.booking_date || '') < todayStr) return false;
-      const bPhone = normalizePhone(b.customer_phone);
-      const cPhone = normalizePhone(customerObj.phone);
-      const matchPhone = cPhone && bPhone && cPhone === bPhone;
-      const matchUid = customerObj.customer_id && b.customer_id && String(customerObj.customer_id) === String(b.customer_id);
-      const matchName = !cPhone && !customerObj.customer_id && String(b.customer_name || '').trim() === String(customerObj.name || '').trim();
-      return matchPhone || matchUid || matchName;
-    });
-
-    for (const tb of targetBookings) {
-      const origPrice = Number(tb.price || 0);
-      const newPrice = Math.max(0, Math.round(origPrice * (1 - disc / 100)));
-      if (newPrice !== origPrice) {
-        const cleanInfo = String(tb.payment_info || '').replace(/\s*\[ORD:[^\]]+\]/g, '');
-        const ordMatch = String(tb.payment_info || '').match(/\[ORD:([^\]]+)\]/);
-        const ordSuffix = ordMatch ? ` [ORD:${ordMatch[1]}]` : '';
-        const newInfo = `${cleanInfo} | خصم فوري ${disc}%${ordSuffix}`;
-        const { error } = await sb.from('bookings').update({ price: newPrice, payment_info: newInfo }).eq('id', tb.id);
-        if (!error) adjustedCount += 1;
-      }
-    }
-    if (adjustedCount > 0) await refreshDayData();
-  }
-
   state.vipGiftHours = 0;
-  const scopeLabel = scope === 'next' ? `بطاقة خصم لحجز قادم (${nextCards} بطاقة)` : `خصم فوري على الحجز الحالي${adjustedCount > 0 ? ` (تم تحديث ${adjustedCount} ساعة)` : ''}`;
-  showInAppBanner('تم تحديث امتيازات العميل ⭐', `${scopeLabel} بنسبة ${disc}% • ساعات مهداة: ${updated.gift_hours} ساعة للعميل ${customerObj.name}.`, 'vip');
+  const scopeLabel = scope === 'next'
+    ? `بطاقة خصم لحجز قادم (${nextCards} بطاقة) بنسبة ${disc}%`
+    : `خصم فوري ${disc}% ${adjustedLabel}`;
+  showInAppBanner('تم تحديث امتيازات العميل ⭐', `${scopeLabel} • ساعات مهداة: ${updated.gift_hours} ساعة للعميل ${customerObj.name}.`, 'vip');
 }
 
 // ================= مكون شريط التبديل بين الملعبين =================
@@ -2005,13 +2103,32 @@ function renderAdminReports() {
           <div class="grid grid-cols-2 gap-2 text-xs font-extrabold">
             <button type="button" onclick="state.vipDiscountScope='current';render()"
               class="p-2.5 rounded-xl border text-center ${state.vipDiscountScope==='current' ? 'bg-sky-500 text-white border-sky-300' : 'bg-slate-900 text-slate-400 border-slate-700'}">
-              ⚡ خصم فوري على الحجز الحالي
+              ⚡ خصم على حجز قائم
             </button>
             <button type="button" onclick="state.vipDiscountScope='next';render()"
               class="p-2.5 rounded-xl border text-center ${state.vipDiscountScope==='next' ? 'bg-lime-400 text-slate-950 border-lime-200' : 'bg-slate-900 text-slate-400 border-slate-700'}">
               🎟️ بطاقة خصم لحجز قادم
             </button>
           </div>
+
+          ${state.vipDiscountScope === 'current' ? (function(){
+            const exList = selectedCustomer ? getCustomerExistingBookings(selectedCustomer) : [];
+            if (!exList.length) {
+              return `<div class="p-2.5 rounded-xl bg-amber-950/60 border border-amber-600/40 text-[11px] text-amber-200">لا يوجد حجز قائم لهذا العميل حالياً.</div>`;
+            }
+            const activeId = state.vipTargetBookingId && exList.some(b => String(b.id) === String(state.vipTargetBookingId))
+              ? state.vipTargetBookingId
+              : String(exList[0].id);
+            state.vipTargetBookingId = activeId;
+            return `
+              <div>
+                <label class="block text-[11px] text-sky-300 font-bold mb-1">اختر الحجز القائم المراد تطبيق الخصم عليه:</label>
+                <select onchange="state.vipTargetBookingId=this.value;render()" class="w-full p-2.5 rounded-xl bg-slate-900 border border-sky-500/50 text-xs font-bold">
+                  ${exList.map(b => `<option value="${b.id}" ${String(b.id)===String(activeId)?'selected':''}>${getCourtNameById(b.court_id)} • ${b.booking_date} • ${fmtHour(b.start_hour)} (${b.price} ج)</option>`).join('')}
+                </select>
+              </div>
+            `;
+          })() : ''}
 
           <div class="grid grid-cols-2 gap-2 text-xs">
             <select onchange="state.vipDiscountPercent=Number(this.value);render()" class="p-2.5 rounded-xl bg-slate-900 border border-slate-700 font-bold">
@@ -2032,6 +2149,15 @@ function renderAdminReports() {
           <button type="button" onclick='applyVipPerks(${JSON.stringify(selectedCustomer)})' class="w-full py-3 rounded-2xl bg-lime-400 text-slate-950 font-black text-xs">
             تطبيق المكافأة الآن ✅
           </button>
+
+          <div class="grid grid-cols-2 gap-2 text-xs font-extrabold pt-1">
+            <button type="button" onclick='cancelVipDiscountPerk(${JSON.stringify(selectedCustomer)})' class="py-2.5 px-2 rounded-xl bg-rose-950/90 hover:bg-rose-900 text-rose-200 border border-rose-500/40 text-center">
+              ❌ إلغاء الخصم (${state.vipDiscountScope === 'next' ? 'القادم' : 'الحالي'})
+            </button>
+            <button type="button" onclick='cancelVipGiftHoursPerk(${JSON.stringify(selectedCustomer)})' class="py-2.5 px-2 rounded-xl bg-amber-950/90 hover:bg-amber-900 text-amber-200 border border-amber-500/40 text-center">
+              ❌ إلغاء الساعات (${state.vipDiscountScope === 'next' ? 'القادم' : 'الحالي'})
+            </button>
+          </div>
         </div>
       ` : ''}
     </div>
