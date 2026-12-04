@@ -321,6 +321,89 @@ function consumeGiftHoursAfterBooking(usedCount) {
   }
 }
 
+function isDiscountApplicableNowForCustomer(perk) {
+  if (!perk) return false;
+  const pct = Number(perk.discount_percent || 0);
+  if (pct <= 0) return false;
+  if (perk.discount_scope === 'next') {
+    return Number(perk.voucher_cards || 0) > 0;
+  }
+  return true;
+}
+
+function consumePerksAfterBooking(usedGiftCount, hasDisc) {
+  if (!state.profile) return;
+  const keys = getCustomerKeysForIdentifier({
+    phone: state.profile.phone,
+    customerId: state.user?.id || state.profile.id,
+    name: state.profile.full_name
+  });
+  const match = getPerkByKeys(keys);
+  if (!match.key || !state.vipPerks[match.key]) return;
+  const p = state.vipPerks[match.key];
+  if (usedGiftCount > 0) {
+    p.gift_hours = Math.max(0, Number(p.gift_hours || 0) - usedGiftCount);
+  }
+  if (hasDisc && p.discount_scope === 'next') {
+    const remCards = Math.max(0, Number(p.voucher_cards || 1) - 1);
+    p.voucher_cards = remCards;
+    if (remCards === 0) p.discount_percent = 0;
+  }
+  saveLocalPerks();
+}
+
+function groupConsecutiveBookings(list) {
+  const arr = Array.isArray(list) ? [...list] : [];
+  if (!arr.length) return [];
+  const sorted = arr.sort((a, b) => {
+    const dCmp = String(b.booking_date || '').localeCompare(String(a.booking_date || ''));
+    if (dCmp !== 0) return dCmp;
+    const cCmp = Number(a.court_id || 1) - Number(b.court_id || 1);
+    if (cCmp !== 0) return cCmp;
+    const sCmp = String(b.status || '').localeCompare(String(a.status || ''));
+    if (sCmp !== 0) return sCmp;
+    return Number(a.start_hour || 0) - Number(b.start_hour || 0);
+  });
+
+  const groups = [];
+  for (const b of sorted) {
+    const ordMatch = String(b.payment_info || '').match(/\[ORD:([^\]]+)\]/);
+    const ordKey = ordMatch ? ordMatch[1] : '';
+    const last = groups[groups.length - 1];
+    const canMerge = last &&
+      last.booking_date === b.booking_date &&
+      Number(last.court_id || 1) === Number(b.court_id || 1) &&
+      last.status === b.status &&
+      (
+        (ordKey && last.ordKey === ordKey && Number(b.start_hour) === last.endHour) ||
+        (!ordKey && !last.ordKey && Number(b.start_hour) === last.endHour)
+      );
+
+    if (canMerge) {
+      last.ids.push(b.id);
+      last.hours.push(Number(b.start_hour));
+      last.endHour = Number(b.start_hour) + 1;
+      last.price = Number(last.price || 0) + Number(b.price || 0);
+      last.paid = Number(last.paid || 0) + Number(b.paid || 0);
+    } else {
+      groups.push({
+        id: b.id,
+        ids: [b.id],
+        court_id: b.court_id,
+        booking_date: b.booking_date,
+        start_hour: Number(b.start_hour),
+        endHour: Number(b.start_hour) + 1,
+        hours: [Number(b.start_hour)],
+        price: Number(b.price || 0),
+        paid: Number(b.paid || 0),
+        status: b.status,
+        ordKey
+      });
+    }
+  }
+  return groups;
+}
+
 // ================= التخزين المحلي والإشعارات =================
 function loadLocalData() {
   try { state.vipPerks = JSON.parse(localStorage.getItem('arena_padel_vip_perks') || '{}') || {}; } catch (_) { state.vipPerks = {}; }
