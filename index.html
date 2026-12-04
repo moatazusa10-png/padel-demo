@@ -1733,6 +1733,7 @@ function renderAuth() {
         <button type="button" onclick="openLegalModal('delete')" class="hover:text-rose-700 underline">طلب حذف الحساب</button>
       </div>
     </div>
+    ${renderAppFooter()}
   `;
 }
 
@@ -2362,15 +2363,20 @@ function renderAppFooter() {
   const yr = new Date().getFullYear();
   const yearLabel = yr > 2026 ? `2026 – ${yr}` : '2026';
   return `
-    <footer class="px-4 pt-3 pb-6 mt-2 border-t border-slate-200/80 text-center space-y-1.5">
-      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200/90 text-[11px] font-extrabold text-slate-700">
+    <footer class="px-4 pt-3 pb-7 mt-auto border-t border-slate-200/90 bg-slate-50/90 text-center space-y-2">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-2xs text-[11px] font-extrabold text-slate-700">
         <span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
         <span>${brand}</span>
         <span class="text-slate-300">|</span>
         <span class="text-slate-900 font-black tracking-wide">MR</span>
       </div>
-      <div class="text-[11px] font-bold text-slate-500">
-        جميع الحقوق محفوظة © ${yearLabel} <span class="text-slate-800 font-black">MR</span>
+      <div class="text-[11px] font-bold text-slate-600">
+        جميع الحقوق محفوظة © ${yearLabel} <span class="text-slate-900 font-black">MR</span>
+      </div>
+      <div class="flex justify-center items-center gap-3 text-[11px] font-extrabold text-slate-500">
+        <button type="button" onclick="openLegalModal('privacy')" class="hover:text-sky-700 underline">سياسة الخصوصية</button>
+        <span>•</span>
+        <button type="button" onclick="openLegalModal('delete')" class="hover:text-rose-700 underline">طلب حذف الحساب</button>
       </div>
     </footer>
   `;
