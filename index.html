@@ -362,6 +362,8 @@ function groupConsecutiveBookings(list) {
     if (cCmp !== 0) return cCmp;
     const sCmp = String(b.status || '').localeCompare(String(a.status || ''));
     if (sCmp !== 0) return sCmp;
+    const nCmp = String(a.customer_name || '').localeCompare(String(b.customer_name || ''));
+    if (nCmp !== 0) return nCmp;
     return Number(a.start_hour || 0) - Number(b.start_hour || 0);
   });
 
@@ -369,18 +371,20 @@ function groupConsecutiveBookings(list) {
   for (const b of sorted) {
     const ordMatch = String(b.payment_info || '').match(/\[ORD:([^\]]+)\]/);
     const ordKey = ordMatch ? ordMatch[1] : '';
+    const custName = String(b.customer_name || 'عميل').trim();
+    const custPhone = String(b.customer_phone || '').trim();
     const last = groups[groups.length - 1];
     const canMerge = last &&
       last.booking_date === b.booking_date &&
       Number(last.court_id || 1) === Number(b.court_id || 1) &&
       last.status === b.status &&
-      (
-        (ordKey && last.ordKey === ordKey && Number(b.start_hour) === last.endHour) ||
-        (!ordKey && !last.ordKey && Number(b.start_hour) === last.endHour)
-      );
+      last.customer_name === custName &&
+      Number(b.start_hour) === last.endHour &&
+      (!ordKey || !last.ordKey || last.ordKey === ordKey);
 
     if (canMerge) {
       last.ids.push(b.id);
+      last.items.push(b);
       last.hours.push(Number(b.start_hour));
       last.endHour = Number(b.start_hour) + 1;
       last.price = Number(last.price || 0) + Number(b.price || 0);
@@ -389,8 +393,12 @@ function groupConsecutiveBookings(list) {
       groups.push({
         id: b.id,
         ids: [b.id],
+        items: [b],
         court_id: b.court_id,
         booking_date: b.booking_date,
+        customer_name: custName,
+        customer_phone: custPhone,
+        payment_info: b.payment_info || '',
         start_hour: Number(b.start_hour),
         endHour: Number(b.start_hour) + 1,
         hours: [Number(b.start_hour)],
@@ -1645,49 +1653,77 @@ function renderAdminSchedule() {
       </div>
 
       <div class="space-y-2">
-        ${hours.map(h => {
-          const b = dayBookings.find(x => x.start_hour === h);
-          const blk = state.blockedSlots.find(x => x.start_hour === h);
+        ${(function(){
+          const groupedDay = groupConsecutiveBookings(dayBookings);
+          const groupByStartHour = new Map();
+          const coveredHours = new Set();
+          for (const g of groupedDay) {
+            groupByStartHour.set(Number(g.start_hour), g);
+            for (const hr of g.hours) coveredHours.add(Number(hr));
+          }
 
-          if (b) {
-            const rem = b.price - b.paid;
+          return hours.map(h => {
+            if (coveredHours.has(h) && !groupByStartHour.has(h)) return '';
+            const grp = groupByStartHour.get(h);
+            const blk = state.blockedSlots.find(x => x.start_hour === h);
+
+            if (grp) {
+              const rem = Math.max(0, Number(grp.price || 0) - Number(grp.paid || 0));
+              const isMulti = grp.hours.length > 1;
+              const timeLabel = isMulti
+                ? `${fmtHour(grp.start_hour)} – ${fmtHour(grp.endHour)} (${grp.hours.length} ساعات)`
+                : fmtHour(h);
+              const cleanInfo = String(grp.payment_info || '').replace(/\s*\[ORD:[^\]]+\]/g, '');
+              const idsParam = grp.ids.join(',');
+              const collectPayload = encodeURIComponent(JSON.stringify({
+                ids: grp.ids,
+                items: grp.items,
+                customer_name: grp.customer_name
+              }));
+
+              return `
+                <div class="p-3 rounded-2xl border ${isMulti ? 'border-sky-300 bg-sky-50/90 shadow-sm' : 'border-sky-200 bg-sky-50/70'} flex justify-between items-center gap-2">
+                  <div>
+                    <div class="font-extrabold text-sm text-slate-900">${timeLabel} — ${grp.customer_name}</div>
+                    <div class="text-xs text-slate-600">${grp.customer_phone || 'بدون رقم'} • ${cleanInfo}</div>
+                    <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-white/80 text-slate-700 border border-slate-200">
+                        إجمالي: ${grp.price} ج | مدفوع: ${grp.paid} ج
+                      </span>
+                      <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold ${rem > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-200 text-emerald-900'}">
+                        ${rem > 0 ? `متبقي ${rem} ج` : '✅ خالص'}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-1.5 text-xs font-bold shrink-0">
+                    ${rem > 0 ? `<button type="button" onclick='staffCollectRemaining(JSON.parse(decodeURIComponent("${collectPayload}")))' class="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white">✅ تحصيل</button>` : ''}
+                    <button type="button" onclick="staffCancelBooking('${idsParam}')" class="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-700">إلغاء</button>
+                  </div>
+                </div>
+              `;
+            }
+            if (blk) {
+              return `
+                <div class="p-3 rounded-2xl border border-slate-300 bg-slate-100 flex justify-between items-center">
+                  <div><span class="font-bold text-sm text-slate-600">${fmtHour(h)}</span> <span class="text-xs text-rose-600 font-bold">🔒 ${blk.reason}</span></div>
+                  <button onclick='toggleBlockHour(${h}, ${JSON.stringify(blk)})' class="text-xs px-3 py-1.5 rounded-xl bg-slate-800 text-white font-bold">فك الحظر</button>
+                </div>
+              `;
+            }
             return `
-              <div class="p-3 rounded-2xl border border-sky-200 bg-sky-50/70 flex justify-between items-center">
+              <div class="p-3 rounded-2xl border border-slate-200 bg-white flex justify-between items-center">
                 <div>
-                  <div class="font-extrabold text-sm text-slate-900">${fmtHour(h)} — ${b.customer_name}</div>
-                  <div class="text-xs text-slate-600">${b.customer_phone || 'بدون رقم'} • ${b.payment_info}</div>
-                  <span class="inline-block mt-1 px-2 py-0.5 rounded-lg text-[11px] font-bold ${rem > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-200 text-emerald-900'}">
-                    ${rem > 0 ? `متبقي ${rem} ج` : '✅ خالص'}
-                  </span>
+                  <span class="font-extrabold text-sm text-slate-800">${fmtHour(h)}</span>
+                  <span class="text-xs text-slate-400 mr-2">${getRawHourPrice(h)} ج</span>
                 </div>
-                <div class="flex flex-col gap-1.5 text-xs font-bold">
-                  ${rem > 0 ? `<button onclick='staffCollectRemaining(${JSON.stringify(b)})' class="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white">✅ تحصيل</button>` : ''}
-                  <button onclick="staffCancelBooking(${b.id})" class="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-700">إلغاء</button>
+                <div class="flex gap-1.5 text-xs font-bold">
+                  <button onclick="openStaffBookingModal(${h})" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white">+ حجز</button>
+                  <button onclick="toggleBlockHour(${h}, null)" class="px-2.5 py-1.5 rounded-xl bg-slate-200 text-slate-700">إغلاق</button>
                 </div>
               </div>
             `;
-          }
-          if (blk) {
-            return `
-              <div class="p-3 rounded-2xl border border-slate-300 bg-slate-100 flex justify-between items-center">
-                <div><span class="font-bold text-sm text-slate-600">${fmtHour(h)}</span> <span class="text-xs text-rose-600 font-bold">🔒 ${blk.reason}</span></div>
-                <button onclick='toggleBlockHour(${h}, ${JSON.stringify(blk)})' class="text-xs px-3 py-1.5 rounded-xl bg-slate-800 text-white font-bold">فك الحظر</button>
-              </div>
-            `;
-          }
-          return `
-            <div class="p-3 rounded-2xl border border-slate-200 bg-white flex justify-between items-center">
-              <div>
-                <span class="font-extrabold text-sm text-slate-800">${fmtHour(h)}</span>
-                <span class="text-xs text-slate-400 mr-2">${getRawHourPrice(h)} ج</span>
-              </div>
-              <div class="flex gap-1.5 text-xs font-bold">
-                <button onclick="openStaffBookingModal(${h})" class="px-3 py-1.5 rounded-xl bg-sky-600 text-white">+ حجز</button>
-                <button onclick="toggleBlockHour(${h}, null)" class="px-2.5 py-1.5 rounded-xl bg-slate-200 text-slate-700">إغلاق</button>
-              </div>
-            </div>
-          `;
-        }).join('')}
+          }).join('');
+        })()}
       </div>
     </div>
     ${renderStaffBookingModal()}
