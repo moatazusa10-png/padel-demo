@@ -110,6 +110,7 @@ const state = {
   notifications: {},
   inAppBanner: null,
   lastWhatsAppUrl: '',
+  legalModalTab: null,
   staffAddHour: null,
   staffAddMode: 'registered',
   staffSelectedCustomerId: '',
@@ -616,7 +617,116 @@ function sendAdminWhatsAppNotification(payload) {
 }
 
 // ================= تحميل البيانات من SUPABASE =================
-async function initApp() {
+async 
+function openLegalModal(tab = 'privacy') {
+  state.legalModalTab = tab;
+  render();
+}
+
+function closeLegalModal() {
+  state.legalModalTab = null;
+  render();
+}
+
+async function requestCustomerAccountDeletion() {
+  if (!state.user || !state.profile) return;
+  const ok = confirm('هل أنت متأكد من طلب حذف حسابك وبياناتك المرتبطة بالتطبيق؟ سيتم إرسال طلب الحذف للإدارة وتسجيل خروجك.');
+  if (!ok) return;
+
+  try {
+    // محاولة تنفيذ دالة حذف في قاعدة البيانات إن وُجدت، وإلا تسجيل طلب وإيقاف الجلسة بأمان
+    let deletedInDb = false;
+    try {
+      const { data, error } = await sb.rpc('request_account_deletion', { p_user_id: state.user.id });
+      if (!error && data !== false) deletedInDb = true;
+    } catch (_) {}
+
+    if (!deletedInDb) {
+      try {
+        await sb.from('profiles').update({ active: false }).eq('id', state.user.id);
+      } catch (_) {}
+    }
+
+    pushNotification(
+      'staff_all',
+      'طلب حذف حساب مستخدم 🗑️',
+      `طلب المستخدم (${state.profile.full_name} — ${state.profile.phone || 'بدون رقم'}) حذف حسابه وبياناته.`,
+      'cancel'
+    );
+
+    sendAdminWhatsAppNotification({
+      titleText: 'طلب حذف حساب من التطبيق (Account Deletion Request)',
+      courtName: getCourtBrandName(),
+      customerName: state.profile.full_name,
+      customerPhone: state.profile.phone || '-',
+      dateStr: getLocalTodayStr(),
+      rangesStr: 'طلب حذف حساب وبيانات',
+      total: 0, paidNow: 0, remaining: 0,
+      payLabel: 'طلب حذف حساب 🗑️',
+      payMethod: 'تطبيق الموبايل',
+      ref: state.user.id
+    });
+
+    state.legalModalTab = null;
+    await logout();
+    alert('تم تسجيل طلب حذف الحساب بنجاح. يمكنك التواصل مع الإدارة عبر واتساب أو البريد لإتمام أي تأكيد إضافي.');
+  } catch (err) {
+    alert('حدث خطأ أثناء إرسال الطلب: ' + (err.message || 'حاول مرة أخرى'));
+  }
+}
+
+function renderLegalModal() {
+  if (!state.legalModalTab) return '';
+  const brand = getCourtBrandName();
+  const wa = state.settings.whatsapp || '201000000000';
+  const isDeletion = state.legalModalTab === 'delete';
+
+  return `
+    <div class="fixed inset-0 bg-slate-950/80 z-50 flex items-center justify-center p-4">
+      <div class="bg-white text-slate-800 w-full max-w-md rounded-3xl p-5 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto">
+        <div class="flex justify-between items-center border-b pb-2.5">
+          <div class="font-black text-sm text-[#0b132b]">${isDeletion ? 'حذف الحساب والبيانات' : 'سياسة الخصوصية — ' + brand}</div>
+          <button type="button" onclick="closeLegalModal()" class="px-2.5 py-1 rounded-xl bg-slate-100 text-xs font-bold">✕</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-extrabold">
+          <button type="button" onclick="state.legalModalTab='privacy';render()" class="py-2 rounded-lg ${!isDeletion ? 'bg-[#0b132b] text-white' : 'text-slate-600'}">سياسة الخصوصية</button>
+          <button type="button" onclick="state.legalModalTab='delete';render()" class="py-2 rounded-lg ${isDeletion ? 'bg-rose-600 text-white' : 'text-slate-600'}">حذف الحساب</button>
+        </div>
+
+        ${!isDeletion ? `
+          <div class="space-y-2.5 text-xs leading-relaxed text-slate-700">
+            <p>يستخدم تطبيق <b>${brand}</b> البيانات الأساسية لتشغيل خدمة حجز ملاعب البادل وإدارة المواعيد والمدفوعات.</p>
+            <p><b>البيانات التي نجمعها:</b> الاسم الكامل، رقم الموبايل، سجل الحجوزات، حالة الدفع، وتفضيلات الحساب.</p>
+            <p><b>كيفية استخدام البيانات:</b> تأكيد المواعيد، إشعارات الحجز أو الإلغاء، وتحسين تجربة الاستخدام داخل الملاعب.</p>
+            <p><b>مشاركة البيانات:</b> لا نبيع بياناتك لأي طرف ثالث، وتُخزن البيانات في بنية سحابية مخصصة لتشغيل الخدمة.</p>
+            <p><b>التواصل:</b> لأي استفسار حول الخصوصية، يمكن التواصل عبر واتساب الإدارة: <span dir="ltr" class="font-bold text-sky-700">+${wa}</span>.</p>
+          </div>
+        ` : `
+          <div class="space-y-3 text-xs leading-relaxed text-slate-700">
+            <p>يمكنك طلب حذف حسابك والبيانات المرتبطة به في أي وقت.</p>
+            <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 space-y-1">
+              <div class="font-extrabold">ماذا يحدث عند طلب الحذف؟</div>
+              <div>• يتم إرسال طلب حذف الحساب للإدارة فوراً.</div>
+              <div>• يتم تسجيل خروجك وإيقاف استخدام الحساب.</div>
+            </div>
+            ${state.user && state.profile ? `
+              <button type="button" onclick="requestCustomerAccountDeletion()" class="w-full py-3 rounded-2xl bg-rose-600 text-white font-black text-xs shadow">
+                تأكيد طلب حذف حسابي الآن 🗑️
+              </button>
+            ` : `
+              <div class="p-3 rounded-2xl bg-slate-100 text-slate-700">
+                سجّل الدخول بحسابك أولاً لتقديم طلب حذف مباشر من داخل التطبيق، أو تواصل مع الإدارة عبر واتساب: <b dir="ltr">+${wa}</b>.
+              </div>
+            `}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
+function initApp() {
   try {
     loadLocalData();
     const today = getLocalTodayStr();
@@ -1472,7 +1582,7 @@ function renderAuth() {
           </div>
           <div>
             <div class="text-xl font-black text-sky-400 tracking-tight">${getCourtBrandName()}</div>
-            <p class="text-xs text-lime-300 font-bold mt-0.5">حجز فوري لملعبين بادل 🎾</p>
+            <p class="text-xs text-lime-300 font-bold mt-0.5">نظام إدارة وحجز ملاعب البادل — عرض تقديمي</p>
           </div>
         </div>
         <button onclick="state.authMode='${isStaffLogin ? 'customer_login' : 'staff_login'}';render()"
@@ -1489,7 +1599,27 @@ function renderAuth() {
       </div>
     ` : ''}
 
-    <div class="p-6 flex-1">
+    <div class="p-5 flex-1">
+      <div class="mb-4 p-3.5 rounded-2xl bg-gradient-to-l from-slate-900 to-[#0b132b] text-white border border-sky-500/30 shadow-md space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-lime-400/20 text-lime-300 border border-lime-400/30">✨ عرض حي تجريبي (Live Demo)</span>
+          <span class="text-[10px] text-sky-300 font-bold">ملعبان + إدارة + VIP</span>
+        </div>
+        <div class="text-[11px] text-slate-300 leading-relaxed">
+          جرّب نظام الحجز الفوري، تقسيم المواعيد، تحصيل العربون، إدارة الجداول، وإضافة أو إلغاء الخصومات والساعات المهداة.
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-1 text-[11px] font-extrabold">
+          <button type="button" onclick="state.authMode='customer_login'; render(); setTimeout(()=>{ const p=document.querySelector('input[name=phone]'); const pw=document.querySelector('input[name=password]'); if(p)p.value='01000000001'; if(pw)pw.value='123456'; }, 20)"
+            class="py-2 px-2.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 text-center">
+            👤 تعبئة حساب عميل
+          </button>
+          <button type="button" onclick="state.authMode='staff_login'; render(); setTimeout(()=>{ const l=document.querySelector('input[name=login_id]'); const pw=document.querySelector('input[name=password]'); if(l)l.value='admin@padel.local'; if(pw)pw.value='123456'; }, 20)"
+            class="py-2 px-2.5 rounded-xl bg-lime-400/20 hover:bg-lime-400/30 text-lime-200 border border-lime-400/40 text-center">
+            🛡️ تعبئة حساب إدارة
+          </button>
+        </div>
+      </div>
+
       ${!isStaffLogin && !isReset ? `
         <div class="grid grid-cols-2 bg-slate-200/70 p-1 rounded-2xl mb-6 font-extrabold text-sm">
           <button onclick="state.authMode='customer_login';render()"
@@ -1559,6 +1689,11 @@ function renderAuth() {
           </button>
         `}
       </form>
+      <div class="mt-6 pt-4 border-t border-slate-200 flex justify-center gap-4 text-[11px] font-bold text-slate-500">
+        <button type="button" onclick="openLegalModal('privacy')" class="hover:text-sky-700 underline">سياسة الخصوصية</button>
+        <span>•</span>
+        <button type="button" onclick="openLegalModal('delete')" class="hover:text-rose-700 underline">طلب حذف الحساب</button>
+      </div>
     </div>
   `;
 }
@@ -2203,10 +2338,14 @@ function render() {
           <div class="text-[11px] text-slate-300">أهلاً، ${state.profile.full_name}</div>
         </div>
       </button>
-      <button onclick="logout()" class="text-xs px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-rose-300 font-bold">خروج</button>
+      <div class="flex items-center gap-1.5">
+        <button type="button" onclick="openLegalModal('privacy')" class="text-[11px] px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-sky-300 font-bold">الخصوصية</button>
+        <button onclick="logout()" class="text-xs px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-rose-300 font-bold">خروج</button>
+      </div>
     </div>
 
     ${renderInAppBanner()}
+    ${renderLegalModal()}
     <div class="flex-1 overflow-y-auto">${content}</div>
 
     <div class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white/95 backdrop-blur border-t border-slate-200 flex justify-around py-2 text-xs font-extrabold z-20 shadow-lg">
